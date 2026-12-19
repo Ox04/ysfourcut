@@ -71,6 +71,48 @@ sideMarginDots 32 / dotsPerMmX 8`과 **일치한다.** 가상 프리셋은 일�
 - **leadingFeedDots 24 / trailingFeedDots 64**: 가상 프리셋의 서비스 기본값이며 장치 사양이 아니다.
   커터 날은 인쇄 헤드보다 위쪽에 있어 마지막 내용이 잘리지 않으려면 실측한 이송량이 필요하다.
 
+### 1.4 Windows 연결 후 확인 (2026-09-07 같은 날 후속, 별도 세션)
+
+사용자가 프린터를 Windows PC에 USB로 연결한 뒤 WSL에서 `powershell.exe` 상호운용으로 조회했다.
+아래는 명령의 실제 출력이다. 이 세션은 COM 포트를 직접 열거나 raw 바이트를 보내지 않았다.
+
+**드라이버 설치 전 — PnP 장치** (`Get-PnpDevice`, `Get-PnpDeviceProperty`)
+
+| 속성 | 값 |
+| --- | --- |
+| FriendlyName | `Virtual Serial Port (COM6)` |
+| InstanceId | `USB\VID_1CBE&PID_0002\ACM_CONTROL_INTERFACE` |
+| CompatibleIds | `USB\Class_02&SubClass_02&Prot_01` 외 (USB CDC-ACM) |
+| BusReportedDeviceDesc | `Gprinter Virtual COM Port` |
+| Service | `usbser` (Windows 기본 CDC 시리얼 드라이버) |
+| Manufacturer / DriverProvider | `OEM` / `OEM` |
+
+USB 프린터 클래스로는 열거되지 않았고 `USBPrint` 장치는 0건, 대응 프린터 큐도 0건이었다.
+셀프테스트의 `USB Port mode: Virtual COM`과 맞는다.
+
+> **VID/PID 불일치**: 셀프테스트 출력은 `1FC9 / 2016`, Windows PnP는 `1CBE / 0002`다.
+> 어느 쪽이 맞는지, 혹은 펌웨어 표기와 실제 디스크립터가 다른지는 확인하지 않았다. 91번 어댑터는
+> VID/PID가 아니라 COM 포트 이름으로 장치를 지정하므로 구현을 막지는 않지만, 추측으로 한쪽을 지우지 않는다.
+
+**드라이버 설치 후 — 프린터 큐** (사용자가 OEM 드라이버를 `CPP-1000 Series`로 설치했다가 `CPP-3000`으로 재설치)
+
+| 항목 | 값 | 출처 |
+| --- | --- | --- |
+| 큐 / 드라이버 | `CPP-3000` / `CPP-3000` | `Get-Printer` |
+| 포트 | `COM6:` (Local Monitor) | `Get-Printer`, `Get-PrinterPort` |
+| 상태 / 색상 | `Normal` / `Color = False` | `Get-Printer`, `Get-PrintConfiguration` |
+| 해상도 | `203 x 203` DPI | `PrinterSettings.PrinterResolutions` |
+| 용지 프리셋 | `80(72) x 210 / 297 / 3276 mm` (폭 283/100 inch) | `PrinterSettings.PaperSizes` |
+| 인쇄 가능 폭 | `W=283.7438` (1/100 inch) → `x 203 = 576.0 dot` | `DefaultPageSettings.PrintableArea` |
+
+드라이버 보고값도 1.3절의 가로 기하(640 / 576 / 32 / 8dpmm)와 일치한다. 드라이버 설치 뒤에도 USB 장치는
+`Ports` 클래스 CDC-ACM 그대로이므로, 이 드라이버는 **COM6 시리얼 위에 올라간 GDI 드라이버**다.
+`CPP-1000 Series` 큐도 `COM6:`에 남아 있으며 삭제 여부는 사용자 결정이다.
+
+**GDI 작은 패턴 제출**: 576 x 320 dot 패턴(테두리, 뒤집힘·거울상 표지, 64 dot 눈금자, 1 dot 세로선,
+체커보드)을 1:1로 `CPP-3000` 큐에 제출했다. `Print()` 예외 없음, 3초 뒤 큐 비어 있음, 상태 `Normal`.
+**큐 통과까지만 확인했고 종이 결과는 확인하지 않았다.** 이 제출은 3절 결정을 바꾸지 않는다.
+
 ## 2. 기존 코드 확인 (2026-09-07, AC-90-02)
 
 - 저장소: `msilot1001/astraea`, 커밋 `2a98e42bb1e0f68c704d72632a3ed2e9d7a384e4`, 파일 `app/admin/otp/page.tsx`
@@ -120,6 +162,8 @@ sideMarginDots 32 / dotsPerMmX 8`과 **일치한다.** 가상 프리셋은 일�
 1. **USB가 프린터 클래스가 아니다.** 셀프테스트의 `USB Port mode: Virtual COM`이며 VID/PID는 1FC9/2016이다.
    USB로 연결하면 CDC 시리얼 포트로 잡히므로 GDI 큐가 자연스럽게 생기는 구성이 아니다.
    2026-08-31에 "Windows 프린터 목록에서 AHAPOS 큐를 찾지 못했다"고 기록된 것도 이것으로 설명된다.
+   (갱신: OEM 드라이버를 설치하면 COM6 위에 `CPP-3000` GDI 큐가 생긴다(1.4절). 따라서 GDI 경로는
+   기술적으로 가능하지만, 드라이버가 시리얼 위에서 다시 래스터를 만드는 구성이라 아래 2~4번 근거가 그대로 남는다.)
 2. **장치가 ESC/POS를 공식 지원한다.** 본체 라벨에 `Command Support: ESC/POS`가 표기되어 있다.
 3. **기존 코드가 같은 경로를 썼다.** 2절대로 Web Serial + ESC/POS + 9600이다. 전송 계층만 브라우저에서
    .NET으로 옮기면 되고, 명령 방언(Epson)과 속도가 이미 확인되어 있다.
@@ -158,7 +202,7 @@ LAN(RJ45) 경로는 지금 구현하지 않는다 — 어댑터는 하나만 만
 - 개발 환경은 사용자 확인 **WSL**이다. 배포판은 Fedora Linux 42/x64.
 - 같은 프린터를 사용했던 코드로 [astraea의 page.tsx](https://github.com/msilot1001/astraea/blob/2a98e42bb1e0f68c704d72632a3ed2e9d7a384e4/app/admin/otp/page.tsx)를 제공했다.
 - **위 URL은 2026-08-31 확인 시 정상 URL과 raw URL 모두 404였다.** (→ 2026-09-07 원인 확인: private 저장소. 인증 경로로 읽음. 2절)
-- 당시 개발 PC의 Windows 등록 프린터 목록에서 AHAPOS로 식별되는 큐를 찾지 못했다. (→ USB가 Virtual COM이므로 프린터 큐가 없는 것이 정상이다)
+- 당시 개발 PC의 Windows 등록 프린터 목록에서 AHAPOS로 식별되는 큐를 찾지 못했다. (→ USB가 Virtual COM이므로 프린터 큐가 없는 것이 정상이다. OEM 드라이버 설치 후에는 `CPP-3000` 큐가 생긴다, 1.4절)
 - 시원아이티 자료실에서 `AHAPOS Printer Driver` / `AHAPOSPrinterDriver.exe` 자료를 확인했다. 상세 페이지 열기는 실패했고 파일을 다운로드/실행하지 않았다. [자료실 항목](https://m.c1it.co.kr/myboard/st_myboard/229923)
 - 가상 80/58mm 프리셋은 일반적인 예시 설정으로 정했다. (→ 80mm 프리셋의 **가로 기하**는 실물과 일치함이 확인됨. 58mm 프리셋은 이 장치와 무관하다)
 
@@ -170,7 +214,9 @@ LAN(RJ45) 경로는 지금 구현하지 않는다 — 어댑터는 하나만 만
 | --- | --- | --- |
 | **래스터 이미지 명령** | **미확인 — 최대 리스크** | `GS v 0`을 보편 명령으로 가정하지 않는다(`PROJECT_RULES.md`). 작은 패턴을 실제로 보내 확인 |
 | 이미지 전송 분할 크기 | 미확인 | 긴 네컷 스트립을 한 번에 보낼 수 있는지, 몇 줄씩 나눠야 하는지 실측 |
-| Windows COM 포트 번호 | 미확인 | USB 연결 후 장치 관리자 또는 `[System.IO.Ports.SerialPort]::GetPortNames()` |
+| Windows COM 포트 번호 | **부분 확인: COM6** (PnP, 1.4절) | 데이터를 주고받아 확인한 적은 없다. 91번 첫 패턴에서 확정 |
+| USB VID/PID | 불일치 (셀프테스트 1FC9/2016 vs PnP 1CBE/0002) | 구현을 막지 않음. 필요 시 장치 관리자 디스크립터와 대조 |
+| GDI 패턴 종이 결과 | 미확인 | 1.4절 제출분이 실제로 나왔는지 사용자 확인. 결정에는 영향 없음 |
 | Virtual COM의 실제 baud 동작 | 미확인 | CDC는 baud를 무시하는 경우가 많다. 기존 코드 기준 9600으로 시작 |
 | 세로 해상도(dotsPerMmY) | 미확인 | 정사각 테스트 패턴 실측 |
 | 이송·커팅 실동작과 필요한 trailing feed | 미확인 | 커터 날–헤드 거리. 마지막 줄이 잘리는지 실측 |
