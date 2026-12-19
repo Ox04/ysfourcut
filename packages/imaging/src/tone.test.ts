@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ImagingError } from './errors';
-import { applyBrightnessContrast, rgbaToGrayscale } from './tone';
+import { applyBrightnessContrast, applyDotGainCompensation, rgbaToGrayscale } from './tone';
 
 function rgba(pixels: readonly (readonly [number, number, number, number])[]): Uint8Array {
   return Uint8Array.from(pixels.flat());
@@ -90,5 +90,21 @@ describe('applyBrightnessContrast', () => {
       expect(value).toBeGreaterThanOrEqual(0);
       expect(value).toBeLessThanOrEqual(255);
     });
+  });
+});
+
+describe('applyDotGainCompensation', () => {
+  it('keeps values unchanged when there is no gain', () => {
+    const gray = Uint8Array.from([0, 64, 128, 255]);
+    expect(applyDotGainCompensation(gray, 1)).toBe(gray);
+  });
+
+  it('lifts midtones but keeps pure black and white', () => {
+    const out = applyDotGainCompensation(Uint8Array.from([0, 64, 128, 255]), 2);
+    expect(out[0]).toBe(0);
+    expect(out[3]).toBe(255);
+    // sqrt 모형: 64 → 128, 128 → 181
+    expect(out[1]).toBe(128);
+    expect(out[2]).toBe(181);
   });
 });

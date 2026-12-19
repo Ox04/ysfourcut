@@ -1152,6 +1152,10 @@
 .booth-flow__camera-caption {
   color: var(--ink-soft);
   font-size: var(--text-small);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
 }
 
 .capture__hint--error {

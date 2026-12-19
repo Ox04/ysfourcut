@@ -80,6 +80,7 @@ export class PhotoWorkerClient {
     heightDots: number;
     brightness: number;
     contrast: number;
+    dotGain: number;
     method: DitherMethod;
     photos: Uint8ClampedArray[];
   }): Promise<Uint8Array[]> {
@@ -103,6 +104,7 @@ export class PhotoWorkerClient {
       heightDots: request.heightDots,
       brightness: request.brightness,
       contrast: request.contrast,
+      dotGain: request.dotGain,
       method: request.method,
       photos,
     };

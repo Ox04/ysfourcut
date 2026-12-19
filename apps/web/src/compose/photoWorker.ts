@@ -5,6 +5,7 @@
 import {
   ImagingError,
   applyBrightnessContrast,
+  applyDotGainCompensation,
   ditherGray,
   rgbaToGrayscale,
 } from '@ysfourcut/imaging';
@@ -19,7 +20,11 @@ scope.onmessage = (event: MessageEvent<PhotoWorkerRequest>) => {
     const pixelCount = request.widthDots * request.heightDots;
     const bits = request.photos.map((buffer) => {
       const gray = rgbaToGrayscale(new Uint8Array(buffer), pixelCount);
-      const adjusted = applyBrightnessContrast(gray, request.brightness, request.contrast);
+      // 사용자 밝기·대비를 먼저, 장치 번짐 보정은 디더링 직전에 적용한다.
+      const adjusted = applyDotGainCompensation(
+        applyBrightnessContrast(gray, request.brightness, request.contrast),
+        request.dotGain,
+      );
       return ditherGray(adjusted, request.widthDots, request.heightDots, request.method).buffer as ArrayBuffer;
     });
 

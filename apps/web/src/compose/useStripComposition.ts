@@ -26,6 +26,7 @@ export type UseStripCompositionInput = {
   frame: FrameStyle;
   brightness: number;
   contrast: number;
+  dotGain: number;
   caption: string;
   dither: DitherMethod;
   sessionDate: string;
@@ -180,6 +181,7 @@ export function useStripComposition(input: UseStripCompositionInput) {
       frame: input.frame,
       brightness: input.brightness,
       contrast: input.contrast,
+      dotGain: input.dotGain,
       caption: input.caption,
       dither: input.dither,
       sessionDate: input.sessionDate,
@@ -193,6 +195,7 @@ export function useStripComposition(input: UseStripCompositionInput) {
     input.frame,
     input.brightness,
     input.contrast,
+    input.dotGain,
     input.caption,
     input.dither,
     input.sessionDate,

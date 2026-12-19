@@ -30,6 +30,8 @@ export type StripComposeRequest = {
   frame: FrameStyle;
   brightness: number;
   contrast: number;
+  /** 감열 점 번짐 보정 계수. 실물 출력에서만 1보다 크다 */
+  dotGain: number;
   caption: string;
   dither: DitherMethod;
   /** 촬영 세션 시작 시 고정한 날짜 */
@@ -114,6 +116,7 @@ export async function composeStrip(
     heightDots: layout.photoHeightDots,
     brightness: request.brightness,
     contrast: request.contrast,
+    dotGain: request.dotGain,
     method: request.dither,
     photos,
   });

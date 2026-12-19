@@ -10,6 +10,8 @@ export type PhotoWorkerRequest = {
   heightDots: number;
   brightness: number;
   contrast: number;
+  /** 감열 점 번짐 보정 계수. 1이면 보정 없음 */
+  dotGain: number;
   method: DitherMethod;
   /** 네 컷의 RGBA 버퍼(길이 = width × height × 4). 전송으로 넘긴다. */
   photos: ArrayBuffer[];

@@ -19,6 +19,9 @@ import { StartScreen } from './StartScreen';
 import { useIdleTimeout, resolveIdleTimeoutMs } from './useIdleTimeout';
 import { usePrinterProfile } from './usePrinterProfile';
 import { useVirtualFault } from './useVirtualFault';
+
+// ponytail: CPP-3000 한 대로 맞춘 값. 프린터가 여러 종류가 되면 프로필 값으로 옮긴다.
+const PHYSICAL_DOT_GAIN = 1.8;
 import type { DeviceReadiness, EditSettings, ResultView } from './types';
 
 // 시작 → 카메라 → 4컷 → 편집 → 가상 출력 → 결과 → 다음 촬영을 한 화면 흐름으로 잇는다.
@@ -94,6 +97,8 @@ export function BoothFlow({
     frame: settings.frame,
     brightness: settings.brightness,
     contrast: settings.contrast,
+    // 실물 감열지는 점이 번져 어둡게 나온다. 가상 출력에는 번짐이 없으므로 보정하지 않는다.
+    dotGain: printer.paper?.printerMode === 'physical' ? PHYSICAL_DOT_GAIN : 1,
     caption: settings.caption,
     dither: settings.dither,
     sessionDate,
@@ -355,7 +360,18 @@ export function BoothFlow({
                 onRetry={() => void camera.start()}
               />
             </div>
-            <figcaption className="booth-flow__camera-caption">카메라 확인용 미리보기</figcaption>
+            <figcaption className="booth-flow__camera-caption">
+              카메라 확인용 미리보기
+              {/* 시연용 지름길: 지금 한 장으로 보정이 조금씩 다른 네 컷을 만든다. */}
+              <Button
+                variant="quiet"
+                className="booth-flow__demo"
+                disabled={camera.status !== 'ready'}
+                onClick={() => void capture.demo()}
+              >
+                데모 촬영
+              </Button>
+            </figcaption>
           </figure>
         </div>
       )}

@@ -3,6 +3,7 @@ import {
   acceptFrame,
   cancelSession,
   createCaptureState,
+  fillAllSlots,
   retakeAll as retakeAllPure,
   retakeCut as retakeCutPure,
   startSession as startSessionPure,
@@ -18,6 +19,40 @@ import { CUT_ASPECT, captureTargetSize, coverCropRect, isFrameReady } from './fr
 // 사진은 blob URL로 브라우저 메모리에만 두고, 쓰지 않는 URL은 즉시 해제한다.
 
 const FLASH_MS = 380;
+
+/** 데모 촬영에서 한 장으로 만드는 네 컷의 살짝 다른 보정. 첫 장은 원본 그대로다. */
+const DEMO_FILTERS = [
+  'none',
+  'brightness(1.08) contrast(1.06)',
+  'brightness(0.95) contrast(1.12)',
+  'brightness(1.15) contrast(0.94)',
+] as const;
+
+/** 미리보기와 같은 비율·반전으로 지금 프레임을 캔버스에 그린다. */
+function drawFrame(video: HTMLVideoElement, mirrored: boolean): HTMLCanvasElement | null {
+  const crop = coverCropRect({ width: video.videoWidth, height: video.videoHeight }, CUT_ASPECT);
+  const size = captureTargetSize(crop);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size.width;
+  canvas.height = size.height;
+
+  const context = canvas.getContext('2d');
+  if (!context) return null;
+
+  if (mirrored) {
+    // 미리보기와 같은 좌우 반전. 글자·프레임은 09번 합성에서 반전 없이 얹는다.
+    context.translate(size.width, 0);
+    context.scale(-1, 1);
+  }
+
+  context.drawImage(video, crop.sx, crop.sy, crop.sWidth, crop.sHeight, 0, 0, size.width, size.height);
+  return canvas;
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
 
 /** 프레임이 준비되기를 기다리는 최대 시간. 넘으면 실패로 확정하고 무한 재시도를 끝낸다. */
 const FRAME_WAIT_MS = 2500;
@@ -90,26 +125,11 @@ export function useCaptureSession(
         return;
       }
 
-      const crop = coverCropRect({ width: video.videoWidth, height: video.videoHeight }, CUT_ASPECT);
-      const size = captureTargetSize(crop);
-
-      const canvas = document.createElement('canvas');
-      canvas.width = size.width;
-      canvas.height = size.height;
-
-      const context = canvas.getContext('2d');
-      if (!context) {
+      const canvas = drawFrame(video, mirroredRef.current);
+      if (!canvas) {
         setCaptureError('이 브라우저에서 사진을 만들지 못했어요.');
         return;
       }
-
-      if (mirroredRef.current) {
-        // 미리보기와 같은 좌우 반전. 글자·프레임은 09번 합성에서 반전 없이 얹는다.
-        context.translate(size.width, 0);
-        context.scale(-1, 1);
-      }
-
-      context.drawImage(video, crop.sx, crop.sy, crop.sWidth, crop.sHeight, 0, 0, size.width, size.height);
 
       canvas.toBlob((blob) => {
         if (!blob) {
@@ -215,6 +235,41 @@ export function useCaptureSession(
     [apply],
   );
 
+  /**
+   * 데모 촬영: 지금 프레임 한 장을 찍어 살짝 다른 보정 네 가지로 네 컷을 바로 채운다.
+   * 카운트다운이 없으며, 채우면 일반 촬영을 마친 것과 같은 편집 단계로 넘어간다.
+   */
+  const demo = useCallback(async () => {
+    setCaptureError(null);
+    const video = videoRef.current;
+    const base = video && isFrameReady(video) ? drawFrame(video, mirroredRef.current) : null;
+    if (!base) {
+      setCaptureError('카메라 영상을 받지 못했어요. 다시 시도해 주세요.');
+      return;
+    }
+
+    const blobs = await Promise.all(
+      DEMO_FILTERS.map((filter) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = base.width;
+        canvas.height = base.height;
+        const context = canvas.getContext('2d');
+        if (!context) return Promise.resolve(null);
+        context.filter = filter;
+        context.drawImage(base, 0, 0);
+        return canvasToBlob(canvas);
+      }),
+    );
+
+    if (!mountedRef.current) return;
+    if (blobs.some((blob) => blob === null)) {
+      setCaptureError('사진을 저장하지 못했어요. 다시 시도해 주세요.');
+      return;
+    }
+
+    apply(fillAllSlots(stateRef.current, blobs.map((blob) => URL.createObjectURL(blob!)), Date.now()));
+  }, [apply, videoRef]);
+
   return {
     state,
     slots: toCutSlots(state),
@@ -224,5 +279,6 @@ export function useCaptureSession(
     cancel,
     retakeAll,
     retakeCut,
+    demo,
   };
 }

@@ -119,7 +119,18 @@ app.UseMiddleware<LocalAccessMiddleware>(localAccess);
 if (!app.Environment.IsDevelopment())
 {
     app.UseDefaultFiles();
-    app.UseStaticFiles();
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        // index.html은 매번 다시 확인한다. 다시 빌드하면 해시 붙은 자산 이름이 바뀌는데, 예전 index.html이
+        // 캐시에 남으면 지워진 사진 처리 Worker를 찾다가 실패한다. 해시 붙은 자산은 그대로 캐시해도 된다.
+        OnPrepareResponse = context =>
+        {
+            if (context.File.Name.Equals("index.html", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Context.Response.Headers.CacheControl = "no-cache";
+            }
+        },
+    });
 }
 
 app.MapHealthEndpoints();
