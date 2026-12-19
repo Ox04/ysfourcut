@@ -412,6 +412,7 @@ export function BoothFlow({
           printReady={printReady}
           printBlockedReason={printBlockedReason}
           physical={printer.paper?.printerMode === 'physical'}
+          dotGain={printer.paper?.printerMode === 'physical' ? PHYSICAL_DOT_GAIN : 1}
           onChange={setSettings}
           onRetakeCut={capture.retakeCut}
           onRetakeAll={capture.retakeAll}

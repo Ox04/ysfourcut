@@ -569,8 +569,14 @@
   display: block;
   width: 100%;
   height: auto;
-  /* 감열 dot을 흐리게 만들지 않는다. */
-  image-rendering: pixelated;
+  /* 화면에서는 576dot을 줄여 보여 준다. pixelated로 줄이면 점을 건너뛰어 모아레가 생기므로
+     기본 보간으로 평균 내 종이를 멀리서 본 밝기로 보여 준다. 1:1 확인은 결과 화면의 정확 보기에서 한다. */
+}
+
+.edit__dot-gain-filter {
+  position: absolute;
+  width: 0;
+  height: 0;
 }
 
 .edit__stage--empty {

@@ -35,6 +35,7 @@ export function EditScreen({
   printReady,
   printBlockedReason,
   physical = false,
+  dotGain = 1,
   busy = false,
   onChange,
   onRetakeCut,
@@ -55,6 +56,8 @@ export function EditScreen({
   printBlockedReason?: string;
   /** 실물 프린터 모드면 버튼 문구에서 '가상'을 뺀다 */
   physical?: boolean;
+  /** 합성에 쓴 감열 번짐 보정 계수. 1보다 크면 미리보기에 같은 번짐을 되돌려 종이 밝기로 보여 준다 */
+  dotGain?: number;
   /** 전송 중에는 연타·설정 변경을 막는다 */
   busy?: boolean;
   onChange: (next: EditSettings) => void;
@@ -70,7 +73,24 @@ export function EditScreen({
       <figure className={`edit__strip edit__strip--${settings.frame}`} aria-label="네컷 편집 미리보기">
         {preview ? (
           <div className="edit__stage">
-            <img className="edit__stage-image" src={preview.url} alt="최종 인쇄 미리보기 네컷" />
+            {dotGain > 1 && (
+              // 보정으로 밝게 올린 점 그림에 번짐을 다시 적용해 종이에서 보일 밝기를 흉내 낸다.
+              <svg className="edit__dot-gain-filter" aria-hidden="true" focusable="false">
+                <filter id="edit-dot-gain" colorInterpolationFilters="sRGB">
+                  <feComponentTransfer>
+                    <feFuncR type="gamma" exponent={dotGain} />
+                    <feFuncG type="gamma" exponent={dotGain} />
+                    <feFuncB type="gamma" exponent={dotGain} />
+                  </feComponentTransfer>
+                </filter>
+              </svg>
+            )}
+            <img
+              className="edit__stage-image"
+              src={preview.url}
+              alt="최종 인쇄 미리보기 네컷"
+              style={dotGain > 1 ? { filter: 'url(#edit-dot-gain)' } : undefined}
+            />
             {preview.layout.cuts.map((cut, index) => (
               <button
                 key={slots[index]?.index ?? index + 1}
