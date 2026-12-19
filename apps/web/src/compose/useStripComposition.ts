@@ -213,8 +213,8 @@ export function useStripComposition(input: UseStripCompositionInput) {
     input.orientation,
     input.brightness,
     input.contrast,
-    input.bleed?.vertical,
-    input.bleed?.horizontal,
+    // 모델 객체는 호출 쪽에서 메모해 둔다(세기가 바뀔 때만 새 객체).
+    input.bleed,
     input.caption,
     input.dither,
     input.sessionDate,

@@ -1,5 +1,5 @@
-import type { BleedModel, StripOrientation } from '@ysfourcut/imaging';
-import { useCallback, useEffect, useState } from 'react';
+import { MEASURED_BLEED, type BleedModel, type StripOrientation } from '@ysfourcut/imaging';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError, api, pairingUrl, takeBootstrapCodeFromLocation } from './api/client';
 import {
   SCHEMA_VERSION,
@@ -35,8 +35,17 @@ export default function App() {
   const [deviceRevision, setDeviceRevision] = useState(0);
   // 인쇄 배치. 가로(돌려 보기)가 사진 dot이 더 많다.
   const [orientation, setOrientation] = useState<StripOrientation>('landscape');
-  // ponytail: CPP-3000 번짐 시험지 실측값이고 새로고침하면 초기화된다. 프린터가 여러 종류가 되면 프로필로 옮긴다.
-  const [bleed, setBleed] = useState<BleedModel>({ vertical: 0.65, horizontal: 0.1 });
+  // ponytail: CPP-3000 실측 모델에 세기만 곱한다. 새로고침하면 초기화된다. 프린터가 여러 종류가 되면 프로필로 옮긴다.
+  const [bleedStrength, setBleedStrength] = useState(1);
+  const bleed = useMemo<BleedModel>(
+    () => ({
+      ...MEASURED_BLEED,
+      // 열에 세기를 곱하는 것과 같다.
+      threshold: MEASURED_BLEED.threshold / bleedStrength,
+      span: MEASURED_BLEED.span / bleedStrength,
+    }),
+    [bleedStrength],
+  );
   const [designPreview, setDesignPreview] = useState(
     () => import.meta.env.DEV && typeof window !== 'undefined' && window.location.hash.includes('scene='),
   );
@@ -189,30 +198,22 @@ export default function App() {
 
             <TicketPanel title="감열 번짐 모델 (실물 출력)">
               <p className="device-panel__meta">
-                흰 점이 검정 이웃 하나마다 얼마나 어두워지는지예요(번짐 시험지 실측: 세로 0.65, 가로 0.10).
-                디더링이 이 번짐을 미리 계산하고, 편집 미리보기도 번진 종이 모습으로 보여 줘요. 종이가 미리보기보다
-                어두우면 값을 올리고, 밝으면 내려요.
+                번짐 시험지·단계표 실측으로 맞춘 모델이에요. 디더링이 번짐을 미리 계산하고, 편집 미리보기도 번진 종이
+                모습으로 보여 줘요. 종이가 미리보기보다 어두우면 세기를 올리고, 밝으면 내려요.
               </p>
-              {(
-                [
-                  ['vertical', '세로(종이 나가는 방향)'],
-                  ['horizontal', '가로(헤드 방향)'],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key} className="device-panel__meta">
-                  {label}{' '}
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={bleed[key]}
-                    disabled={printBusy}
-                    onChange={(event) => setBleed({ ...bleed, [key]: Number(event.target.value) })}
-                  />{' '}
-                  {bleed[key].toFixed(2)}
-                </label>
-              ))}
+              <label className="device-panel__meta">
+                번짐 세기{' '}
+                <input
+                  type="range"
+                  min={0.5}
+                  max={1.5}
+                  step={0.05}
+                  value={bleedStrength}
+                  disabled={printBusy}
+                  onChange={(event) => setBleedStrength(Number(event.target.value))}
+                />{' '}
+                {bleedStrength.toFixed(2)}
+              </label>
             </TicketPanel>
 
             {/* 출력 중에는 설정·모의 오류 변경을 막는다. */}

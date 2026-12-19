@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ditherFloydSteinberg } from './dither';
-import { ditherWithBleed, simulateBleed, type BleedModel } from './bleed';
+import { MEASURED_BLEED, ditherWithBleed, simulateBleed } from './bleed';
 
-const MODEL: BleedModel = { vertical: 0.65, horizontal: 0.1 };
+const MODEL = MEASURED_BLEED;
 const mean = (values: Float32Array) => values.reduce((sum, value) => sum + value, 0) / values.length;
 
 describe('simulateBleed', () => {
@@ -12,6 +12,15 @@ describe('simulateBleed', () => {
     const out = simulateBleed(bits, 3, 3, MODEL);
     expect(out[4]).toBe(1);
     expect(out[0]).toBe(1);
+  });
+
+  it('barely darkens a white dot next to a single black dot', () => {
+    // 외딴 검정 점 하나: 이웃 흰 점은 문턱(1)을 넘지 못한다.
+    const bits = new Uint8Array(25);
+    bits[12] = 1;
+    const out = simulateBleed(bits, 5, 5, MODEL);
+    expect(out[7]).toBe(0);
+    expect(out[11]).toBe(0);
   });
 });
 
