@@ -11,6 +11,8 @@ import {
   packMonoPage,
   rotateLayoutCw,
   rotatePageCw,
+  simulateBleed,
+  type BleedModel,
   type DitherMethod,
   type FrameStyle,
   type StripOrientation,
@@ -36,8 +38,8 @@ export type StripComposeRequest = {
   cutCount: number;
   brightness: number;
   contrast: number;
-  /** 감열 점 번짐 보정 계수. 실물 출력에서만 1보다 크다 */
-  dotGain: number;
+  /** 실물 감열 번짐 모델. 있으면 번짐을 아는 디더링과 번진 종이 미리보기를 만든다 */
+  bleed: BleedModel | null;
   caption: string;
   dither: DitherMethod;
   /** 촬영 세션 시작 시 고정한 날짜 */
@@ -56,21 +58,28 @@ export type ComposedStrip = {
   bitmap: MonoBitmap;
   /** 화면 표시·PNG 저장용 blob URL(같은 최종 비트맵을 PNG로 인코딩한 것) */
   previewUrl: string;
+  /** 번짐 모델로 예측한 종이 모습(회색). 실물 출력 편집 미리보기용이며 인쇄·저장에는 쓰지 않는다 */
+  simulatedUrl: string | null;
   fontState: PrintFontState;
 };
 
 /** 최종 페이지를 흑백 PNG로 인코딩한다. 화면과 저장이 같은 픽셀을 쓴다. */
-export async function monoPageToPngBlob(page: MonoPage): Promise<Blob> {
+export function monoPageToPngBlob(page: MonoPage): Promise<Blob> {
+  return darknessToPngBlob(page.pixels, page.widthDots, page.heightDots);
+}
+
+/** 어둡기(0 흰색 ~ 1 검정) 배열을 회색 PNG로 만든다. 0/1 비트도 그대로 받는다. */
+async function darknessToPngBlob(darkness: ArrayLike<number>, width: number, height: number): Promise<Blob> {
   const canvas = document.createElement('canvas');
-  canvas.width = page.widthDots;
-  canvas.height = page.heightDots;
+  canvas.width = width;
+  canvas.height = height;
 
   const context = canvas.getContext('2d');
-  if (!context) throw new ImagingError('PHOTO_SIZE_MISMATCH', { expected: page.pixels.length, received: 0 });
+  if (!context) throw new ImagingError('PHOTO_SIZE_MISMATCH', { expected: darkness.length, received: 0 });
 
-  const image = context.createImageData(page.widthDots, page.heightDots);
-  for (let index = 0; index < page.pixels.length; index += 1) {
-    const value = page.pixels[index] ? 0 : 255;
+  const image = context.createImageData(width, height);
+  for (let index = 0; index < darkness.length; index += 1) {
+    const value = Math.round(255 * (1 - darkness[index]));
     const offset = index * 4;
     image.data[offset] = value;
     image.data[offset + 1] = value;
@@ -128,7 +137,7 @@ export async function composeStrip(
     heightDots: layout.photoHeightDots,
     brightness: request.brightness,
     contrast: request.contrast,
-    dotGain: request.dotGain,
+    bleed: request.bleed,
     method: request.dither,
     photos,
   });
@@ -144,6 +153,15 @@ export async function composeStrip(
   const page = landscape ? rotatePageCw(composed) : composed;
   const bitmap = packMonoPage(page);
   const previewUrl = URL.createObjectURL(await monoPageToPngBlob(page));
+  const simulatedUrl = request.bleed
+    ? URL.createObjectURL(
+        await darknessToPngBlob(
+          simulateBleed(page.pixels, page.widthDots, page.heightDots, request.bleed),
+          page.widthDots,
+          page.heightDots,
+        ),
+      )
+    : null;
 
-  return { revision: request.revision, layout: printedLayout, page, bitmap, previewUrl, fontState };
+  return { revision: request.revision, layout: printedLayout, page, bitmap, previewUrl, simulatedUrl, fontState };
 }

@@ -574,11 +574,6 @@
      기본 보간으로 평균 내 종이를 멀리서 본 밝기로 보여 준다. 1:1 확인은 결과 화면의 정확 보기에서 한다. */
 }
 
-.edit__dot-gain-filter {
-  position: absolute;
-  width: 0;
-  height: 0;
-}
 
 .edit__stage--empty {
   display: grid;

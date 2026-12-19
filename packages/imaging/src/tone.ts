@@ -38,24 +38,6 @@ export function rgbaToGrayscale(rgba: Uint8ClampedArray | Uint8Array, pixelCount
 }
 
 /**
- * 감열 점 번짐(dot gain) 보정. 감열 헤드는 점을 칸보다 크게 찍어서 점 비율 c가 종이에서 더 검게 보인다.
- * 보이는 어둡기 ≈ 1 - (1 - c)^gain 모형으로 보고, 원하는 어둡기가 나오도록 디더링 전에 밝게 올린다.
- * gain ≤ 1이면 입력을 그대로 돌려준다(가상 출력은 번짐이 없다).
- */
-export function applyDotGainCompensation(gray: Uint8Array, gain: number): Uint8Array {
-  if (!(gain > 1)) return gray;
-
-  const lut = new Uint8Array(256);
-  for (let value = 0; value < 256; value += 1) {
-    lut[value] = Math.round(255 * Math.pow(value / 255, 1 / gain));
-  }
-
-  const out = new Uint8Array(gray.length);
-  for (let index = 0; index < gray.length; index += 1) out[index] = lut[gray[index]];
-  return out;
-}
-
-/**
  * 밝기·대비(-100 ~ +100)를 적용한다. 0/0이면 값이 그대로다.
  * 원본 사진에는 적용하지 않고 목표 dot 크기의 사본에만 적용한다.
  */

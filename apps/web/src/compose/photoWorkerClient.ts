@@ -1,6 +1,6 @@
 // Worker 수명과 요청/응답 짝맞춤. 늦게 온 응답은 revision으로 걸러 버린다.
 
-import type { DitherMethod } from '@ysfourcut/imaging';
+import type { BleedModel, DitherMethod } from '@ysfourcut/imaging';
 import type { PhotoWorkerRequest, PhotoWorkerResponse } from './photoWorkerProtocol';
 
 export class PhotoWorkerError extends Error {
@@ -80,7 +80,7 @@ export class PhotoWorkerClient {
     heightDots: number;
     brightness: number;
     contrast: number;
-    dotGain: number;
+    bleed: BleedModel | null;
     method: DitherMethod;
     photos: Uint8ClampedArray[];
   }): Promise<Uint8Array[]> {
@@ -104,7 +104,7 @@ export class PhotoWorkerClient {
       heightDots: request.heightDots,
       brightness: request.brightness,
       contrast: request.contrast,
-      dotGain: request.dotGain,
+      bleed: request.bleed,
       method: request.method,
       photos,
     };

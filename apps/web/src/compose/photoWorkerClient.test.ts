@@ -47,7 +47,7 @@ function makeRequest(revision: number) {
     heightDots: 2,
     brightness: 0,
     contrast: 0,
-    dotGain: 1,
+    bleed: null,
     method: 'floyd-steinberg' as const,
     photos: [new Uint8ClampedArray(16)],
   };

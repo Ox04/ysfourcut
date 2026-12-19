@@ -5,8 +5,8 @@
 import {
   ImagingError,
   applyBrightnessContrast,
-  applyDotGainCompensation,
   ditherGray,
+  ditherWithBleed,
   rgbaToGrayscale,
 } from '@ysfourcut/imaging';
 import type { PhotoWorkerRequest, PhotoWorkerResponse } from './photoWorkerProtocol';
@@ -20,12 +20,12 @@ scope.onmessage = (event: MessageEvent<PhotoWorkerRequest>) => {
     const pixelCount = request.widthDots * request.heightDots;
     const bits = request.photos.map((buffer) => {
       const gray = rgbaToGrayscale(new Uint8Array(buffer), pixelCount);
-      // 사용자 밝기·대비를 먼저, 장치 번짐 보정은 디더링 직전에 적용한다.
-      const adjusted = applyDotGainCompensation(
-        applyBrightnessContrast(gray, request.brightness, request.contrast),
-        request.dotGain,
-      );
-      return ditherGray(adjusted, request.widthDots, request.heightDots, request.method).buffer as ArrayBuffer;
+      const adjusted = applyBrightnessContrast(gray, request.brightness, request.contrast);
+      // 실물은 번짐을 아는 디더링을 쓴다(디더링 방식 선택보다 우선).
+      const result = request.bleed
+        ? ditherWithBleed(adjusted, request.widthDots, request.heightDots, request.bleed)
+        : ditherGray(adjusted, request.widthDots, request.heightDots, request.method);
+      return result.buffer as ArrayBuffer;
     });
 
     const response: PhotoWorkerResponse = { revision: request.revision, ok: true, bits };

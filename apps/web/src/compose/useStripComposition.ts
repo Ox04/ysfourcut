@@ -2,7 +2,13 @@
 // 늦게 끝난 합성은 최신 편집 결과를 덮지 않고, 쓰지 않는 미리보기 URL은 바로 해제한다.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ImagingError, type DitherMethod, type FrameStyle, type StripOrientation } from '@ysfourcut/imaging';
+import {
+  ImagingError,
+  type BleedModel,
+  type DitherMethod,
+  type FrameStyle,
+  type StripOrientation,
+} from '@ysfourcut/imaging';
 import {
   COMPOSE_DEBOUNCE_MS,
   cancelCompose,
@@ -28,7 +34,8 @@ export type UseStripCompositionInput = {
   orientation?: StripOrientation;
   brightness: number;
   contrast: number;
-  dotGain: number;
+  /** 실물 감열 번짐 모델. null이면 가상 출력(번짐 없음) */
+  bleed: BleedModel | null;
   caption: string;
   dither: DitherMethod;
   sessionDate: string;
@@ -38,6 +45,12 @@ export type UseStripCompositionInput = {
   /** 프로필 revision. 바뀌면 원본에서 다시 합성한다. */
   profileRevision: string | null;
 };
+
+/** 합성 결과가 잡은 blob URL을 모두 해제한다. */
+function releaseStrip(strip: ComposedStrip): void {
+  URL.revokeObjectURL(strip.previewUrl);
+  if (strip.simulatedUrl) URL.revokeObjectURL(strip.simulatedUrl);
+}
 
 function describe(error: unknown): StripCompositionError {
   if (error instanceof ImagingError) return { code: error.code, message: error.message };
@@ -64,14 +77,14 @@ export function useStripComposition(input: UseStripCompositionInput) {
   const releaseDone = useCallback((revision: number) => {
     const strip = doneRef.current.get(revision);
     if (!strip) return;
-    URL.revokeObjectURL(strip.previewUrl);
+    releaseStrip(strip);
     doneRef.current.delete(revision);
   }, []);
 
   /** 화면에 올려 둔 합성 결과를 버리고 blob URL을 해제한다. */
   const clearApplied = useCallback(() => {
     if (appliedRef.current) {
-      URL.revokeObjectURL(appliedRef.current.previewUrl);
+      releaseStrip(appliedRef.current);
       appliedRef.current = null;
     }
     if (mountedRef.current) {
@@ -130,7 +143,7 @@ export function useStripComposition(input: UseStripCompositionInput) {
             doneRef.current.delete(effect.revision);
             if (!strip) break;
 
-            if (appliedRef.current) URL.revokeObjectURL(appliedRef.current.previewUrl);
+            if (appliedRef.current) releaseStrip(appliedRef.current);
             appliedRef.current = strip;
             if (mountedRef.current) {
               setComposition(strip);
@@ -162,9 +175,9 @@ export function useStripComposition(input: UseStripCompositionInput) {
       if (timerRef.current) clearTimeout(timerRef.current);
       workerRef.current?.terminate();
       workerRef.current = null;
-      done.forEach((strip) => URL.revokeObjectURL(strip.previewUrl));
+      done.forEach((strip) => releaseStrip(strip));
       done.clear();
-      if (appliedRef.current) URL.revokeObjectURL(appliedRef.current.previewUrl);
+      if (appliedRef.current) releaseStrip(appliedRef.current);
       appliedRef.current = null;
     };
   }, []);
@@ -185,7 +198,7 @@ export function useStripComposition(input: UseStripCompositionInput) {
       cutCount: input.photoUrls.length,
       brightness: input.brightness,
       contrast: input.contrast,
-      dotGain: input.dotGain,
+      bleed: input.bleed,
       caption: input.caption,
       dither: input.dither,
       sessionDate: input.sessionDate,
@@ -200,7 +213,8 @@ export function useStripComposition(input: UseStripCompositionInput) {
     input.orientation,
     input.brightness,
     input.contrast,
-    input.dotGain,
+    input.bleed?.vertical,
+    input.bleed?.horizontal,
     input.caption,
     input.dither,
     input.sessionDate,

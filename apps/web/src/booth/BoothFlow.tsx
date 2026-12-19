@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_DITHER_METHOD, type StripOrientation } from '@ysfourcut/imaging';
+import { DEFAULT_DITHER_METHOD, type BleedModel, type StripOrientation } from '@ysfourcut/imaging';
 import { ApiError, api } from '../api/client';
 import { describeError } from '../api/contract';
 import { CameraPreview } from '../camera/CameraPreview';
@@ -50,11 +50,11 @@ export function BoothFlow({
   hostInstanceId = null,
   deviceRevision = 0,
   orientation = 'landscape',
-  dotGain = 1,
+  bleed = null,
   onPrintBusyChange,
 }: {
-  /** 실물 감열 번짐 보정 계수. 장치·점검 패널에서 종이를 보며 맞춘다 */
-  dotGain?: number;
+  /** 실물 감열 번짐 모델. 장치·점검 패널에서 종이를 보며 맞춘다 */
+  bleed?: BleedModel | null;
   /** 인쇄 배치. 장치·점검 패널에서 바꾼다 */
   orientation?: StripOrientation;
   /** 이번 세션을 시작할 때 본 호스트 인스턴스. 정리 실패 시 재시작 여부를 판단한다. */
@@ -71,8 +71,8 @@ export function BoothFlow({
   const mirrored = true;
   const capture = useCaptureSession(videoRef, { mirrored });
   const printer = usePrinterProfile(deviceRevision);
-  // 실물 감열지는 점이 번져 어둡게 나온다. 가상 출력에는 번짐이 없으므로 보정하지 않는다.
-  const physicalDotGain = printer.paper?.printerMode === 'physical' ? dotGain : 1;
+  // 실물 감열지는 점이 번진다. 가상 출력에는 번짐이 없으므로 일반 디더링을 쓴다.
+  const physicalBleed = printer.paper?.printerMode === 'physical' ? bleed : null;
   const virtualFault = useVirtualFault(deviceRevision);
   const print = usePrintJob();
 
@@ -106,8 +106,7 @@ export function BoothFlow({
     orientation,
     brightness: settings.brightness,
     contrast: settings.contrast,
-    // 실물 감열지는 점이 번져 어둡게 나온다. 가상 출력에는 번짐이 없으므로 보정하지 않는다.
-    dotGain: physicalDotGain,
+    bleed: physicalBleed,
     caption: settings.caption,
     dither: settings.dither,
     sessionDate,
@@ -418,7 +417,11 @@ export function BoothFlow({
           sessionDate={sessionDate}
           preview={
             strip.composition
-              ? { url: strip.composition.previewUrl, layout: strip.composition.layout }
+              ? {
+                  // 실물이면 번짐까지 계산한 종이 모습을 보여 준다(저장·인쇄는 원래 비트맵).
+                  url: strip.composition.simulatedUrl ?? strip.composition.previewUrl,
+                  layout: strip.composition.layout,
+                }
               : null
           }
           isComposing={strip.isComposing}
@@ -426,7 +429,6 @@ export function BoothFlow({
           printReady={printReady}
           printBlockedReason={printBlockedReason}
           physical={printer.paper?.printerMode === 'physical'}
-          dotGain={physicalDotGain}
           dotsPerMm={printer.paper?.dotsPerMmX ?? null}
           onChange={setSettings}
           onRetakeCut={capture.retakeCut}

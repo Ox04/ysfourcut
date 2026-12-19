@@ -74,7 +74,7 @@ export function BoothPreview({ profile }: { profile: PrinterProfileView }) {
     frame: settings.frame,
     brightness: settings.brightness,
     contrast: settings.contrast,
-    dotGain: 1,
+    bleed: null,
     caption: settings.caption,
     dither: settings.dither,
     sessionDate: previewDate,
