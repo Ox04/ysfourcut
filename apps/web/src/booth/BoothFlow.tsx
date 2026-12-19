@@ -278,12 +278,20 @@ export function BoothFlow({
   /** 서버가 알려 준 상태만 쓴다. 화면에서 성공을 만들어 내지 않는다. */
   const result: ResultView = useMemo(() => {
     const status = print.state.status;
+    const physical = status?.isPhysical ?? false;
+    const physicalFailure =
+      status?.state === 'failed_before_submit' || status?.state === 'outcome_unknown';
     const state =
       printPhase === 'rendered'
-        ? 'rendered'
+        ? status?.state === 'submitted'
+          ? 'submitted'
+          : 'rendered'
         : printPhase === 'failed'
           ? // 서버 실패든 결과 이미지 수신 실패든 사용자에게는 확정된 실패다(성공을 표시하지 않는다).
-            'virtual_failed'
+            // 실물의 불명확 상태는 종이 확인 안내가 달라야 하므로 그대로 넘긴다.
+            physical && physicalFailure
+            ? status.state
+            : 'virtual_failed'
           : printPhase === 'loading-images'
             ? 'rendering'
             : (status?.state ?? 'accepted');
@@ -294,6 +302,7 @@ export function BoothFlow({
       layout: status?.layout ?? null,
       failureMessage: print.state.failure ? describeError(print.state.failure) : undefined,
       isPartial: print.state.isPartial,
+      physical,
     };
   }, [print.state.failure, print.state.images, print.state.isPartial, print.state.status, printPhase]);
 
@@ -386,6 +395,7 @@ export function BoothFlow({
           previewMessage={previewMessage}
           printReady={printReady}
           printBlockedReason={printBlockedReason}
+          physical={printer.paper?.printerMode === 'physical'}
           onChange={setSettings}
           onRetakeCut={capture.retakeCut}
           onRetakeAll={capture.retakeAll}

@@ -197,12 +197,12 @@ public sealed class PrintJobManager(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "가상 출력 처리 중 처리하지 못한 오류");
+            logger.LogError(ex, "출력 처리 중 처리하지 못한 오류");
 
             // 이미 확정된 작업(예: 게시 후 기록 갱신에서 난 예외)을 실패로 뒤집지 않는다.
             if (job.QueueBusy)
             {
-                Fail(job, ErrorCodes.VirtualRenderFailed, "가상 출력에 실패했습니다.");
+                FailUnexpected(job);
             }
         }
         finally
@@ -210,7 +210,7 @@ public sealed class PrintJobManager(
             // 어떤 경로로 빠져나가도 잠금이 남지 않게 한다. 확정 종료 전에는 풀지 않는다.
             if (job.QueueBusy)
             {
-                Fail(job, ErrorCodes.VirtualRenderFailed, "가상 출력이 확정되지 않은 채 종료되었습니다.");
+                FailUnexpected(job);
             }
         }
     }
@@ -256,8 +256,8 @@ public sealed class PrintJobManager(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "가상 출력 처리 중 오류");
-            Fail(job, ErrorCodes.VirtualRenderFailed, "가상 출력에 실패했습니다.");
+            logger.LogError(ex, "출력 처리 중 오류");
+            FailUnexpected(job);
             return;
         }
 
@@ -272,6 +272,16 @@ public sealed class PrintJobManager(
                     job.HasPartialArtifacts = true;
                     job.PublishedArtifactKinds = [.. result.Artifacts.Select(a => a.Kind)];
                 }
+            }
+
+            if (job.IsPhysical)
+            {
+                UpdateState(
+                    job,
+                    result.OutcomeUnknown ? PrintJobStates.OutcomeUnknown : PrintJobStates.FailedBeforeSubmit,
+                    result.FailureCode ?? ErrorCodes.PrintOutcomeUnknown,
+                    result.FailureMessage ?? "출력에 실패했습니다.");
+                return;
             }
 
             Fail(job, result.FailureCode ?? ErrorCodes.VirtualRenderFailed, result.FailureMessage ?? "가상 출력에 실패했습니다.");
@@ -295,7 +305,8 @@ public sealed class PrintJobManager(
         {
             job.Layout = result.Layout;
             job.PublishedArtifactKinds = [.. result.Artifacts.Select(a => a.Kind)];
-            job.State = PrintJobStates.Rendered;
+            // 실물은 프린터로 바이트를 다 보낸 것까지만 안다. 종이 결과를 확정하지 않는다.
+            job.State = job.IsPhysical ? PrintJobStates.Submitted : PrintJobStates.Rendered;
             job.FailureCode = null;
             job.FailureMessage = null;
             job.UpdatedAtUtc = clock.GetUtcNow();
@@ -308,6 +319,19 @@ public sealed class PrintJobManager(
     private void Fail(PrintJob job, string code, string message)
     {
         UpdateState(job, PrintJobStates.VirtualFailed, code, message);
+    }
+
+    /// <summary>예상하지 못한 예외. 실물은 어디까지 보냈는지 모르므로 불명확 상태로 둔다.</summary>
+    private void FailUnexpected(PrintJob job)
+    {
+        if (job.IsPhysical)
+        {
+            UpdateState(job, PrintJobStates.OutcomeUnknown, ErrorCodes.PrintOutcomeUnknown,
+                "출력 결과를 확인할 수 없습니다. 종이를 확인해 주세요. 자동으로 다시 보내지 않습니다.");
+            return;
+        }
+
+        Fail(job, ErrorCodes.VirtualRenderFailed, "가상 출력에 실패했습니다.");
     }
 
     /// <summary>렌더 전에 확정되는 모의 오류. 실제 센서 감지가 아니라는 뜻을 문구에 남긴다.</summary>

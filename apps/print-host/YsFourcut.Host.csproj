@@ -18,6 +18,8 @@
 
   <ItemGroup>
     <PackageReference Include="CrossEscPos.Rendering.Skia" Version="1.2.0" />
+    <!-- 91번 실물 어댑터: USB Virtual COM 직접 전송 -->
+    <PackageReference Include="System.IO.Ports" Version="10.0.0" />
   </ItemGroup>
 
 </Project>

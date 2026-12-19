@@ -7,6 +7,7 @@ using YsFourcut.Host.Jobs;
 using YsFourcut.Host.Platform;
 using YsFourcut.Host.Artifacts;
 using YsFourcut.Host.Printing;
+using YsFourcut.Host.Printing.Serial;
 using YsFourcut.Host.Printing.Virtual;
 using YsFourcut.Host.Profiles;
 using YsFourcut.Host.Rendering;
@@ -33,10 +34,8 @@ builder.WebHost.ConfigureKestrel(kestrel =>
     kestrel.Limits.MaxRequestBodySize = serviceLimits.MaxRequestBodyBytes;
 });
 
-// 출력 모드는 서버 설정에서만 정한다. Linux에서 physical은 시작 시점에 거부한다.
-var printerMode = PrinterModeResolver.Resolve(
-    builder.Configuration["PrinterMode"],
-    OperatingSystem.IsWindows());
+// 출력 모드는 서버 설정에서만 정한다.
+var printerMode = PrinterModeResolver.Resolve(builder.Configuration["PrinterMode"]);
 
 var localAccess = new LocalAccessOptions
 {
@@ -62,11 +61,29 @@ builder.Services.AddSingleton<IReceiptAppearanceRenderer, ReceiptAppearanceRende
 builder.Services.AddSingleton<ReceiptPaperComposer>();
 builder.Services.AddSingleton<ReceiptRenderer>();
 
-// 출력 작업(05번). 가상 백엔드만 등록한다. Windows 어댑터는 91번에서 별도로 붙인다.
+// 출력 작업(05번). 서버 시작 모드에 따라 백엔드 하나만 등록한다. 실행 중 서로 대체하지 않는다.
 builder.Services.AddSingleton(new VirtualPrinterOptions());
 builder.Services.AddSingleton<VirtualFaultStore>();
 builder.Services.AddSingleton(ArtifactCacheLimits.Default);
-builder.Services.AddSingleton<IPrinterBackend, VirtualReceiptPrinter>();
+builder.Services.AddSingleton<VirtualReceiptPrinter>();
+if (printerMode == PrinterMode.Physical)
+{
+    // 91번: USB Virtual COM 직접 ESC/POS. 포트는 서버 설정에서만 정한다
+    // (Windows·WSL: COM6, Linux: /dev/ttyACM0).
+    var portName = builder.Configuration["PrinterPort"];
+    if (string.IsNullOrWhiteSpace(portName))
+    {
+        throw new PrinterModeUnsupportedException("physical 모드에는 PrinterPort 설정(예: COM6)이 필요합니다.");
+    }
+
+    builder.Services.AddSingleton(new SerialPrinterOptions(portName.Trim()));
+    builder.Services.AddSingleton<Func<SerialPrinterOptions, Stream>>(SerialPrinterOptions.OpenPort);
+    builder.Services.AddSingleton<IPrinterBackend, SerialEscPosPrinter>();
+}
+else
+{
+    builder.Services.AddSingleton<IPrinterBackend>(sp => sp.GetRequiredService<VirtualReceiptPrinter>());
+}
 builder.Services.AddSingleton<InMemoryReceiptArtifactStore>();
 builder.Services.AddSingleton(sp => new PrintJobRecordStore(
     AppDirectories.ResolveStateDirectory(sp.GetRequiredService<IConfiguration>()),
@@ -85,7 +102,9 @@ builder.Services.AddSingleton(sp =>
     }
 
     return new PrinterProfileStore(
-        PrinterProfileStore.LoadPresets(presetDirectory),
+        // 모드에 맞는 종류의 프리셋만 고른다(virtual↔hardware 혼용 방지).
+        [.. PrinterProfileStore.LoadPresets(presetDirectory).Where(p => p.Kind ==
+            (printerMode == PrinterMode.Physical ? ProfileKinds.Hardware : ProfileKinds.Virtual))],
         AppDirectories.ResolveConfigDirectory(configuration),
         sp.GetRequiredService<ILogger<PrinterProfileStore>>());
 });

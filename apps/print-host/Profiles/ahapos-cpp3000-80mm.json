@@ -1,0 +1,21 @@
+{
+  "profileId": "ahapos-cpp3000-80mm",
+  "kind": "hardware",
+  "displayName": "AHAPOS CPP-3000 80mm",
+  "paper": {
+    "paperWidthDots": 640,
+    "contentWidthDots": 576,
+    "sideMarginDots": 32,
+    "leadingFeedDots": 0,
+    "trailingFeedDots": 120,
+    "dotsPerMmX": 8,
+    "dotsPerMmY": 8,
+    "cutStyle": "straight"
+  },
+  "limits": {
+    "maxContentWidthDots": 576,
+    "maxContentHeightDots": 4096,
+    "maxDecodedBytes": 524288
+  },
+  "notes": "실물 프로필(USB Virtual COM, ESC/POS GS v 0). 가로 기하는 라벨·셀프테스트·드라이버 값과 일치. leading/trailing feed와 세로 해상도는 종이 실측 전 시작값이며, 검증 기록은 종이 확인 뒤에만 남긴다."
+}

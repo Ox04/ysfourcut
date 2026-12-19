@@ -142,7 +142,8 @@ function applyStatus(
     return schedulePoll(next);
   }
 
-  if (status.state === 'rendered') {
+  // 실물(submitted)도 서버가 미리보기 PNG 세 장을 함께 만든다. 종이 출력 확정과는 다르다.
+  if (status.state === 'rendered' || status.state === 'submitted') {
     const missing = REQUIRED_ARTIFACTS.filter((kind) => {
       const artifact = status.artifacts.find((item) => item.kind === kind);
       return !artifact || !artifact.available || !artifact.complete;

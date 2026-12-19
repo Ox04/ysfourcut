@@ -34,6 +34,7 @@ export function EditScreen({
   previewMessage,
   printReady,
   printBlockedReason,
+  physical = false,
   busy = false,
   onChange,
   onRetakeCut,
@@ -52,6 +53,8 @@ export function EditScreen({
   previewMessage?: string;
   printReady: boolean;
   printBlockedReason?: string;
+  /** 실물 프린터 모드면 버튼 문구에서 '가상'을 뺀다 */
+  physical?: boolean;
   /** 전송 중에는 연타·설정 변경을 막는다 */
   busy?: boolean;
   onChange: (next: EditSettings) => void;
@@ -170,7 +173,7 @@ export function EditScreen({
             onClick={onPrint}
             aria-describedby={!printReady ? 'edit-print-blocked' : undefined}
           >
-            {busy ? '보내는 중…' : '가상 출력'}
+            {busy ? '보내는 중…' : physical ? '출력' : '가상 출력'}
           </Button>
         </div>
         {!printReady && (

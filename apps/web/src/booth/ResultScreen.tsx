@@ -26,10 +26,11 @@ export function ResultScreen({
   onReprint: () => void;
   onNextSession: () => void;
 }) {
-  const { state } = result;
-  const inProgress = state === 'accepted' || state === 'rendering';
-  const rendered = state === 'rendered';
-  const failed = state === 'virtual_failed';
+  const { state, physical = false } = result;
+  const inProgress = state === 'accepted' || state === 'rendering' || state === 'submitting';
+  const rendered = state === 'rendered' || state === 'submitted';
+  const failed =
+    state === 'virtual_failed' || state === 'failed_before_submit' || state === 'outcome_unknown';
 
   return (
     <div className="result">
@@ -37,7 +38,7 @@ export function ResultScreen({
         <div className="result__progress" role="status">
           <div className="result__spinner" aria-hidden="true" />
           <h2 className="result__progress-title">
-            {state === 'accepted' ? '출력 준비 중…' : '가상 영수증을 만드는 중…'}
+            {state === 'accepted' ? '출력 준비 중…' : physical ? '프린터로 보내는 중…' : '가상 영수증을 만드는 중…'}
           </h2>
           <p className="result__progress-hint">서버가 영수증을 다 만들면 여기에 보여 드려요.</p>
         </div>
@@ -46,8 +47,17 @@ export function ResultScreen({
       {rendered && (
         <>
           <div className="result__done" role="status">
-            <StatusBadge tone="virtual">가상 영수증을 만들었어요</StatusBadge>
-            <p className="result__done-hint">실제 종이가 아니라 서버가 만든 가상 결과예요.</p>
+            {physical ? (
+              <>
+                <StatusBadge tone="virtual">프린터로 보냈어요</StatusBadge>
+                <p className="result__done-hint">종이가 나왔는지 확인해 주세요. 아래는 서버가 만든 미리보기예요.</p>
+              </>
+            ) : (
+              <>
+                <StatusBadge tone="virtual">가상 영수증을 만들었어요</StatusBadge>
+                <p className="result__done-hint">실제 종이가 아니라 서버가 만든 가상 결과예요.</p>
+              </>
+            )}
           </div>
           <ReceiptViewer images={result.images} layout={result.layout} animateEject />
         </>
@@ -55,7 +65,13 @@ export function ResultScreen({
 
       {failed && (
         <div className="result__failed" role="alert">
-          <h2>가상 출력에 실패했어요</h2>
+          <h2>
+            {state === 'outcome_unknown'
+              ? '출력 결과를 확인할 수 없어요'
+              : physical
+                ? '출력하지 못했어요'
+                : '가상 출력에 실패했어요'}
+          </h2>
           <p>{result.failureMessage ?? '다시 시도해 주세요.'}</p>
           {result.isPartial && result.images.content && (
             <details className="result__partial">

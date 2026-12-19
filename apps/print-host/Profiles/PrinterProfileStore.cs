@@ -168,6 +168,24 @@ public sealed class PrinterProfileStore
         }
     }
 
+    /// <summary>
+    /// 운영자가 종이 결과를 확인한 revision만 검증됨으로 저장한다. 활성 프로필 revision이 다르면 기록하지 않는다.
+    /// </summary>
+    public void RecordVerification(string revision, string testJobId, DateTimeOffset verifiedAtUtc)
+    {
+        lock (_gate)
+        {
+            if (!string.Equals(ResolveActiveUnlocked().Revision, revision, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("활성 프로필 revision이 바뀌어 검증을 기록하지 않았습니다.");
+            }
+
+            var next = _settings with { Verification = new ProfileVerification(true, revision, verifiedAtUtc, testJobId) };
+            SaveSettingsUnlocked(next);
+            _settings = next;
+        }
+    }
+
     private PrinterProfile ResolveActiveUnlocked()
     {
         var selected = _presets.FirstOrDefault(p =>

@@ -61,10 +61,13 @@ public sealed class JobMaintenanceService(
             {
                 if (!PrintJobStates.IsTerminal(record.State))
                 {
-                    // 이전 실행이 남긴 미완료 작업. 자동으로 다시 렌더링하지 않는다.
+                    // 이전 실행이 남긴 미완료 작업. 자동으로 다시 렌더링·출력하지 않는다.
+                    // 실물은 어디까지 보냈는지 모르므로 불명확 상태로 남긴다.
                     records.Write(record with
                     {
-                        State = PrintJobStates.VirtualFailed,
+                        State = record.PrinterMode == Printing.PrinterModeNames.Physical
+                            ? PrintJobStates.OutcomeUnknown
+                            : PrintJobStates.VirtualFailed,
                         FailureCode = ErrorCodes.HostRestarted,
                         UpdatedAtUtc = now,
                     });

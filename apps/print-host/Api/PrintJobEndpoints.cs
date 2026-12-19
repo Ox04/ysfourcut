@@ -87,6 +87,59 @@ public static class PrintJobEndpoints
                 statusCode: StatusCodes.Status202Accepted);
         }).RequireLocalSession();
 
+        // 실물 검수용 테스트 패턴. 검증 전 프로필로도 보낼 수 있는 유일한 경로이며 같은 잠금·중복 방지를 쓴다.
+        app.MapPost("/api/printer-tests", (
+            PrinterTestRequest? request,
+            HttpContext context,
+            PrinterProfileStore store,
+            PrintJobManager jobs,
+            InMemoryReceiptArtifactStore artifacts,
+            HostInfo host) =>
+        {
+            if (request is null || request.SchemaVersion != ApiSchema.Version)
+            {
+                return ApiResults.Error(
+                    StatusCodes.Status400BadRequest,
+                    ErrorCodes.SchemaVersionUnsupported,
+                    $"지원하는 schemaVersion은 {ApiSchema.Version}입니다.");
+            }
+
+            if (host.Mode != PrinterMode.Physical)
+            {
+                return ApiResults.Error(
+                    StatusCodes.Status409Conflict,
+                    ErrorCodes.ProfileKindMismatch,
+                    "가상 모드에서는 테스트 인쇄를 하지 않습니다. 일반 출력으로 가상 결과를 확인하세요.");
+            }
+
+            if (!Guid.TryParse(request.ClientJobId, out _))
+            {
+                return ApiResults.Error(
+                    StatusCodes.Status400BadRequest,
+                    ErrorCodes.ValidationFailed,
+                    "clientJobId는 UUID여야 합니다.");
+            }
+
+            var profile = store.Active;
+            if (profile.Kind != ProfileKinds.Hardware ||
+                !string.Equals(profile.Revision, request.ProfileRevision, StringComparison.Ordinal))
+            {
+                return ApiResults.Error(
+                    StatusCodes.Status409Conflict,
+                    ErrorCodes.ProfileChanged,
+                    "프로필이 변경되었습니다. 최신 프로필을 조회한 뒤 다시 시도하세요.",
+                    new Dictionary<string, object?> { ["currentRevision"] = profile.Revision });
+            }
+
+            var session = context.GetLocalSession();
+            var submission = jobs.Submit(
+                session.SessionId, request.ClientJobId!, TestPattern.Create(profile.Paper.ContentWidthDots), profile, out var error);
+
+            return submission is null
+                ? ApiResults.Error(error!.StatusCode, error.Code, error.Message, error.Details)
+                : Results.Json(ToStatus(submission.Job, artifacts), statusCode: StatusCodes.Status202Accepted);
+        }).RequireLocalSession();
+
         app.MapGet("/api/print-jobs/{clientJobId}", (
             string clientJobId,
             HttpContext context,
@@ -137,7 +190,7 @@ public static class PrintJobEndpoints
             // 종류별로 구분한다. 진단용 부분 이미지도 한 번 만들어졌으면 반복 조회에서 404로 바뀌지 않고,
             // 애초에 만들어진 적 없는 종류(부분 실패의 paper 등)는 404다.
             var existed = job.PublishedArtifactKinds.Contains(kind, StringComparer.Ordinal) ||
-                          (job.RestoredFromRecord && job.State == PrintJobStates.Rendered);
+                          (job.RestoredFromRecord && job.State is PrintJobStates.Rendered or PrintJobStates.Submitted);
             return lookup == ArtifactLookup.Expired || existed
                 ? ApiResults.Error(
                     StatusCodes.Status410Gone,
@@ -294,7 +347,7 @@ public static class PrintJobEndpoints
                 Available: entry is not null,
                 // 부분 결과를 완료로 표시하지 않는다.
                 // 부분 결과는 available=true여도 complete=false다.
-                Complete: entry is not null && job.State == PrintJobStates.Rendered && !job.HasPartialArtifacts,
+                Complete: entry is not null && job.State is PrintJobStates.Rendered or PrintJobStates.Submitted && !job.HasPartialArtifacts,
                 WidthPx: entry?.WidthPx,
                 HeightPx: entry?.HeightPx,
                 ByteLength: entry?.Bytes.Length,

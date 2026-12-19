@@ -55,4 +55,6 @@ export type ResultView = {
   failureMessage?: string;
   /** 부분 이미지 여부 — 진단용 표시에만 쓴다 */
   isPartial?: boolean;
+  /** 실물 프린터로 보내는 작업인지. 문구만 바꾼다 */
+  physical?: boolean;
 };

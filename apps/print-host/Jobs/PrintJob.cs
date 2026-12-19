@@ -75,9 +75,9 @@ public sealed class PrintJob
     /// <summary>기록에서 복원한 작업(호스트 재시작 뒤)은 결과 이미지가 없다.</summary>
     public bool RestoredFromRecord { get; init; }
 
-    /// <summary>가상은 항상 false / null이다.</summary>
-    public bool IsPhysical => false;
+    public bool IsPhysical => PrinterMode == Printing.PrinterModeNames.Physical;
 
+    /// <summary>시리얼 직접 전송은 OS 스풀러를 거치지 않으므로 spool ID가 없다.</summary>
     public string? SpoolJobId => null;
 
     /// <summary>terminal 상태면 잠금이 풀린다.</summary>
