@@ -2,7 +2,7 @@
 // 늦게 끝난 합성은 최신 편집 결과를 덮지 않고, 쓰지 않는 미리보기 URL은 바로 해제한다.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ImagingError, type DitherMethod, type FrameStyle } from '@ysfourcut/imaging';
+import { ImagingError, type DitherMethod, type FrameStyle, type StripOrientation } from '@ysfourcut/imaging';
 import {
   COMPOSE_DEBOUNCE_MS,
   cancelCompose,
@@ -24,6 +24,8 @@ export type UseStripCompositionInput = {
   /** 원본 사진 URL 네 개. 없으면 합성하지 않는다. */
   photoUrls: readonly (string | null)[];
   frame: FrameStyle;
+  /** 기본 portrait. landscape는 돌려서 보는 큰 사진 배치 */
+  orientation?: StripOrientation;
   brightness: number;
   contrast: number;
   dotGain: number;
@@ -179,6 +181,7 @@ export function useStripComposition(input: UseStripCompositionInput) {
     return {
       photoUrls: input.photoUrls,
       frame: input.frame,
+      orientation: input.orientation ?? 'portrait',
       brightness: input.brightness,
       contrast: input.contrast,
       dotGain: input.dotGain,
@@ -193,6 +196,7 @@ export function useStripComposition(input: UseStripCompositionInput) {
   }, [
     photoKey,
     input.frame,
+    input.orientation,
     input.brightness,
     input.contrast,
     input.dotGain,

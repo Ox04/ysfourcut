@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { packMonoBitmap, strideBytesFor, toBase64 } from './index';
+import { createMonoPage, packMonoBitmap, rotatePageCw, strideBytesFor, toBase64 } from './index';
 
 describe('packMonoBitmap', () => {
   it('x=0은 0x80, x=7은 0x01에 들어간다', () => {
@@ -42,5 +42,17 @@ describe('strideBytesFor', () => {
 describe('toBase64', () => {
   it('바이트를 그대로 인코딩한다', () => {
     expect(toBase64(new Uint8Array([0, 255, 16]))).toBe('AP8Q');
+  });
+});
+
+describe('rotatePageCw', () => {
+  it('turns the top-left pixel to the top-right', () => {
+    const page = createMonoPage(3, 2);
+    page.pixels[0] = 1; // (0,0)
+    page.pixels[5] = 1; // (2,1)
+    const turned = rotatePageCw(page);
+    expect([turned.widthDots, turned.heightDots]).toEqual([2, 3]);
+    // (0,0) → (1,0), (2,1) → (0,2)
+    expect(Array.from(turned.pixels)).toEqual([0, 1, 0, 0, 1, 0]);
   });
 });

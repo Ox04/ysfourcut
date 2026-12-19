@@ -9,8 +9,11 @@ import {
   createStripLayout,
   normalizeCaption,
   packMonoPage,
+  rotateLayoutCw,
+  rotatePageCw,
   type DitherMethod,
   type FrameStyle,
+  type StripOrientation,
   type MonoBitmap,
   type MonoPage,
   type StripLayout,
@@ -28,6 +31,7 @@ export type StripComposeRequest = {
   /** 원본 사진 URL 네 개(브라우저 메모리). 이 함수는 원본을 바꾸지 않는다. */
   photoUrls: readonly (string | null)[];
   frame: FrameStyle;
+  orientation: StripOrientation;
   brightness: number;
   contrast: number;
   /** 감열 점 번짐 보정 계수. 실물 출력에서만 1보다 크다 */
@@ -43,6 +47,7 @@ export type StripComposeRequest = {
 
 export type ComposedStrip = {
   revision: number;
+  /** 인쇄 방향의 배치(가로 배치도 돌린 뒤 좌표) */
   layout: StripLayout;
   page: MonoPage;
   /** 서버로 보낼 형식. 미리보기와 같은 픽셀에서 나온다. */
@@ -95,8 +100,12 @@ export async function composeStrip(
   const layout = createStripLayout({
     contentWidthDots: request.contentWidthDots,
     frame: request.frame,
+    orientation: request.orientation,
   });
-  assertLayoutWithinLimits(layout, request.limits);
+  const landscape = request.orientation === 'landscape';
+  // 가로 배치는 돌려서 인쇄하므로 상한은 인쇄 방향 크기로 검사한다.
+  const printedLayout = landscape ? rotateLayoutCw(layout) : layout;
+  assertLayoutWithinLimits(printedLayout, request.limits);
 
   const urls = request.photoUrls;
   if (urls.length !== layout.cuts.length || urls.some((url) => !url)) {
@@ -128,9 +137,10 @@ export async function composeStrip(
     dateText: request.sessionDate,
   });
 
-  const page = composeStripPage({ layout, photoBits, textMasks });
+  const composed = composeStripPage({ layout, photoBits, textMasks });
+  const page = landscape ? rotatePageCw(composed) : composed;
   const bitmap = packMonoPage(page);
   const previewUrl = URL.createObjectURL(await monoPageToPngBlob(page));
 
-  return { revision: request.revision, layout, page, bitmap, previewUrl, fontState };
+  return { revision: request.revision, layout: printedLayout, page, bitmap, previewUrl, fontState };
 }

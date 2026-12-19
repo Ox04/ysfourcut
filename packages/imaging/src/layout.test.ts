@@ -3,6 +3,7 @@ import { ImagingError } from './errors';
 import {
   CUT_COUNT,
   assertLayoutWithinLimits,
+  rotateLayoutCw,
   createStripLayout,
   normalizeCaption,
   type StripLayout,
@@ -124,5 +125,25 @@ describe('normalizeCaption', () => {
 
   it('뒤쪽 공백은 지운다', () => {
     expect(normalizeCaption('안녕   ')).toBe('안녕');
+  });
+});
+
+describe('landscape layout', () => {
+  it('uses the paper width for photo height and rotates into a 576-wide page', () => {
+    const viewed = createStripLayout({ contentWidthDots: 576, frame: 'basic', orientation: 'landscape' });
+    expect(viewed.heightDots).toBe(576);
+    expect(viewed.photoHeightDots).toBe(495);
+    expect(viewed.photoWidthDots).toBe(660);
+    expect(viewed.photoWidthDots * 3).toBe(viewed.photoHeightDots * 4);
+    const last = viewed.cuts[3];
+    expect(last.x + last.width).toBeLessThanOrEqual(viewed.widthDots);
+    expect(last.y + last.height).toBeLessThanOrEqual(576);
+
+    const printed = rotateLayoutCw(viewed);
+    expect(printed.widthDots).toBe(576);
+    expect(printed.heightDots).toBe(viewed.widthDots);
+    // 첫 컷이 종이에서 먼저(위쪽) 나온다.
+    expect(printed.cuts[0].y).toBeLessThan(printed.cuts[1].y);
+    expect(printed.cuts[0].x + printed.cuts[0].width).toBe(576 - viewed.cuts[0].y);
   });
 });

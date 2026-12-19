@@ -95,6 +95,8 @@ export function BoothFlow({
   const strip = useStripComposition({
     photoUrls: isComplete ? photoUrls : [],
     frame: settings.frame,
+    // 종이를 옆으로 돌려 보는 배치. 사진 세로가 종이 폭을 다 써서 사진 dot이 더 많다.
+    orientation: 'landscape',
     brightness: settings.brightness,
     contrast: settings.contrast,
     // 실물 감열지는 점이 번져 어둡게 나온다. 가상 출력에는 번짐이 없으므로 보정하지 않는다.

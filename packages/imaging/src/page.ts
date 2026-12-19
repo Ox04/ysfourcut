@@ -103,3 +103,15 @@ export function blitMask(
     }
   }
 }
+
+/** 시계 방향 90° 회전. 돌려서 보는 배치를 종이 폭 방향으로 세운다. 픽셀은 그대로 옮긴다. */
+export function rotatePageCw(page: MonoPage): MonoPage {
+  const { widthDots: w, heightDots: h } = page;
+  const out = createMonoPage(h, w);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      out.pixels[x * h + (h - 1 - y)] = page.pixels[y * w + x];
+    }
+  }
+  return out;
+}
