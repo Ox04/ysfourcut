@@ -85,7 +85,7 @@ export const ERROR_MESSAGES_KO: Record<ErrorCode, string> = {
   BOOTSTRAP_CODE_INVALID: '연결 코드가 올바르지 않아요. 다시 연결해 주세요.',
   BOOTSTRAP_CODE_EXPIRED: '연결 코드가 만료됐어요. 다시 연결해 주세요.',
   BOOTSTRAP_CODE_ALREADY_USED: '이미 사용한 연결 코드예요. 다시 연결해 주세요.',
-  PRINTER_NOT_FOUND: '선택한 프린터 설정을 찾지 못했어요.',
+  PRINTER_NOT_FOUND: '프린터를 찾지 못했어요. 전원과 USB 연결을 확인한 뒤 다시 시도해 주세요.',
   PROFILE_CHANGED: '프린터 설정이 바뀌었어요. 설정을 다시 불러온 뒤 진행해 주세요.',
   PROFILE_UNVERIFIED: '아직 실물 출력 검수를 마치지 않은 설정이에요.',
   PROFILE_KIND_MISMATCH: '지금 실행 모드에서 쓸 수 없는 프린터 설정이에요.',
