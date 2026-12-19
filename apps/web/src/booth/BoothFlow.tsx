@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_DITHER_METHOD } from '@ysfourcut/imaging';
+import { DEFAULT_DITHER_METHOD, type StripOrientation } from '@ysfourcut/imaging';
 import { ApiError, api } from '../api/client';
 import { describeError } from '../api/contract';
 import { CameraPreview } from '../camera/CameraPreview';
@@ -51,8 +51,11 @@ type CleanupState = {
 export function BoothFlow({
   hostInstanceId = null,
   deviceRevision = 0,
+  orientation = 'landscape',
   onPrintBusyChange,
 }: {
+  /** 인쇄 배치. 장치·점검 패널에서 바꾼다 */
+  orientation?: StripOrientation;
   /** 이번 세션을 시작할 때 본 호스트 인스턴스. 정리 실패 시 재시작 여부를 판단한다. */
   hostInstanceId?: string | null;
   /** 장치 패널에서 프로필·모의 오류를 바꾸면 증가한다. 서버 값을 다시 읽는다. */
@@ -74,6 +77,8 @@ export function BoothFlow({
   const [sessionDate, setSessionDate] = useState(localDateString);
   const [cleanup, setCleanup] = useState<CleanupState>({ status: 'idle', message: null });
   const [reprintArmed, setReprintArmed] = useState(false);
+  // 데모 촬영이면 첫 칸 사진 한 장만 인쇄한다. 일반 촬영·전체 다시 찍기에서 해제한다.
+  const [demoShot, setDemoShot] = useState(false);
 
   const filled = capture.slots.filter((slot) => slot.imageUrl !== null).length;
   const isCapturing = capture.state.status === 'countdown' || capture.state.status === 'capturing';
@@ -93,10 +98,9 @@ export function BoothFlow({
 
   // 프로필이 바뀌면 원본에서 다시 합성한다(합성 결과를 늘리거나 줄이지 않는다).
   const strip = useStripComposition({
-    photoUrls: isComplete ? photoUrls : [],
+    photoUrls: isComplete ? (demoShot ? photoUrls.slice(0, 1) : photoUrls) : [],
     frame: settings.frame,
-    // 종이를 옆으로 돌려 보는 배치. 사진 세로가 종이 폭을 다 써서 사진 dot이 더 많다.
-    orientation: 'landscape',
+    orientation,
     brightness: settings.brightness,
     contrast: settings.contrast,
     // 실물 감열지는 점이 번져 어둡게 나온다. 가상 출력에는 번짐이 없으므로 보정하지 않는다.
@@ -144,6 +148,7 @@ export function BoothFlow({
       return;
     }
     setSessionDate(localDateString());
+    setDemoShot(false);
     capture.start();
   }, [camera, capture]);
 
@@ -369,7 +374,11 @@ export function BoothFlow({
                 variant="quiet"
                 className="booth-flow__demo"
                 disabled={camera.status !== 'ready'}
-                onClick={() => void capture.demo()}
+                onClick={() => {
+                  setSessionDate(localDateString());
+                  setDemoShot(true);
+                  void capture.demo();
+                }}
               >
                 데모 촬영
               </Button>
@@ -418,7 +427,10 @@ export function BoothFlow({
           dotsPerMm={printer.paper?.dotsPerMmX ?? null}
           onChange={setSettings}
           onRetakeCut={capture.retakeCut}
-          onRetakeAll={capture.retakeAll}
+          onRetakeAll={() => {
+            setDemoShot(false);
+            capture.retakeAll();
+          }}
           onSavePng={onSavePng}
           onPrint={submitPrint}
         />

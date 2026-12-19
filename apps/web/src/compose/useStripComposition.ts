@@ -182,6 +182,7 @@ export function useStripComposition(input: UseStripCompositionInput) {
       photoUrls: input.photoUrls,
       frame: input.frame,
       orientation: input.orientation ?? 'portrait',
+      cutCount: input.photoUrls.length,
       brightness: input.brightness,
       contrast: input.contrast,
       dotGain: input.dotGain,

@@ -77,8 +77,10 @@ export function createStripLayout(input: {
   contentWidthDots: number;
   frame: FrameStyle;
   orientation?: StripOrientation;
+  /** 사진 칸 수. 기본 네 컷, 데모는 한 컷 */
+  cutCount?: number;
 }): StripLayout {
-  const { contentWidthDots, frame, orientation = 'portrait' } = input;
+  const { contentWidthDots, frame, orientation = 'portrait', cutCount = CUT_COUNT } = input;
 
   if (
     !Number.isInteger(contentWidthDots) ||
@@ -93,7 +95,7 @@ export function createStripLayout(input: {
   }
 
   const scale = contentWidthDots / REFERENCE_CONTENT_WIDTH_DOTS;
-  if (orientation === 'landscape') return landscapeLayout(contentWidthDots, frame, scale);
+  if (orientation === 'landscape') return landscapeLayout(contentWidthDots, frame, scale, cutCount);
 
   // 기준 배치: 좌우 여백 24dot, 사진 간격 12dot, 머리 64dot, 꼬리 104dot.
   const sideMargin = scaled(24, scale, 2);
@@ -114,7 +116,7 @@ export function createStripLayout(input: {
   const footerHeight = scaled(104, scale, 16);
 
   const cuts: Rect[] = [];
-  for (let index = 0; index < CUT_COUNT; index += 1) {
+  for (let index = 0; index < cutCount; index += 1) {
     cuts.push({
       x: photoX,
       y: headerHeight + index * (photoHeightDots + gapDots),
@@ -123,7 +125,7 @@ export function createStripLayout(input: {
     });
   }
 
-  const lastCut = cuts[CUT_COUNT - 1];
+  const lastCut = cuts[cutCount - 1];
   const footerY = lastCut.y + lastCut.height;
   const heightDots = footerY + footerHeight;
 
@@ -163,17 +165,22 @@ export function createStripLayout(input: {
  * 돌려서 보는 배치: 위쪽 띠 하나(왼쪽 제목, 오른쪽 문구·날짜) 아래에 사진 네 장을 가로로 놓는다.
  * 높이 = 종이 인쇄 폭. 너비는 종이 길이 방향이라 상한(maxHeightDots)으로 검사한다.
  */
-function landscapeLayout(paperWidthDots: number, frame: FrameStyle, scale: number): StripLayout {
+function landscapeLayout(
+  paperWidthDots: number,
+  frame: FrameStyle,
+  scale: number,
+  cutCount: number,
+): StripLayout {
   const margin = scaled(16, scale, 2);
   const bandHeight = scaled(64, scale, 12);
   const rawPhotoHeight = paperWidthDots - bandHeight - margin;
   const photoHeightDots = rawPhotoHeight - (rawPhotoHeight % CUT_ASPECT_H);
   const photoWidthDots = (photoHeightDots / CUT_ASPECT_H) * CUT_ASPECT_W;
   const gapDots = scaled(12, scale, 2);
-  const widthDots = margin * 2 + photoWidthDots * CUT_COUNT + gapDots * (CUT_COUNT - 1);
+  const widthDots = margin * 2 + photoWidthDots * cutCount + gapDots * (cutCount - 1);
 
   const cuts: Rect[] = [];
-  for (let index = 0; index < CUT_COUNT; index += 1) {
+  for (let index = 0; index < cutCount; index += 1) {
     cuts.push({
       x: margin + index * (photoWidthDots + gapDots),
       y: bandHeight,

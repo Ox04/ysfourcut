@@ -32,6 +32,8 @@ export type StripComposeRequest = {
   photoUrls: readonly (string | null)[];
   frame: FrameStyle;
   orientation: StripOrientation;
+  /** 사진 칸 수(photoUrls 길이와 같다) */
+  cutCount: number;
   brightness: number;
   contrast: number;
   /** 감열 점 번짐 보정 계수. 실물 출력에서만 1보다 크다 */
@@ -101,6 +103,7 @@ export async function composeStrip(
     contentWidthDots: request.contentWidthDots,
     frame: request.frame,
     orientation: request.orientation,
+    cutCount: request.cutCount,
   });
   const landscape = request.orientation === 'landscape';
   // 가로 배치는 돌려서 인쇄하므로 상한은 인쇄 방향 크기로 검사한다.

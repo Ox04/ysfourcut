@@ -147,3 +147,13 @@ describe('landscape layout', () => {
     expect(printed.cuts[0].x + printed.cuts[0].width).toBe(576 - viewed.cuts[0].y);
   });
 });
+
+describe('single-photo demo layout', () => {
+  it('lays out one cut in both orientations', () => {
+    const landscape = createStripLayout({ contentWidthDots: 576, frame: 'basic', orientation: 'landscape', cutCount: 1 });
+    expect(landscape.cuts).toHaveLength(1);
+    expect(landscape.widthDots).toBe(16 * 2 + 660);
+    const portrait = createStripLayout({ contentWidthDots: 576, frame: 'basic', cutCount: 1 });
+    expect(portrait.cuts).toHaveLength(1);
+  });
+});

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   acceptFrame,
   cancelSession,
+  CUT_COUNT,
   createCaptureState,
   fillAllSlots,
   retakeAll as retakeAllPure,
@@ -19,14 +20,6 @@ import { CUT_ASPECT, captureTargetSize, coverCropRect, isFrameReady } from './fr
 // 사진은 blob URL로 브라우저 메모리에만 두고, 쓰지 않는 URL은 즉시 해제한다.
 
 const FLASH_MS = 380;
-
-/** 데모 촬영에서 한 장으로 만드는 네 컷의 살짝 다른 보정. 첫 장은 원본 그대로다. */
-const DEMO_FILTERS = [
-  'none',
-  'brightness(1.08) contrast(1.06)',
-  'brightness(0.95) contrast(1.12)',
-  'brightness(1.15) contrast(0.94)',
-] as const;
 
 /** 미리보기와 같은 비율·반전으로 지금 프레임을 캔버스에 그린다. */
 function drawFrame(video: HTMLVideoElement, mirrored: boolean): HTMLCanvasElement | null {
@@ -236,8 +229,8 @@ export function useCaptureSession(
   );
 
   /**
-   * 데모 촬영: 지금 프레임 한 장을 찍어 살짝 다른 보정 네 가지로 네 컷을 바로 채운다.
-   * 카운트다운이 없으며, 채우면 일반 촬영을 마친 것과 같은 편집 단계로 넘어간다.
+   * 데모 촬영: 카운트다운 없이 지금 프레임 한 장을 찍는다. 상태 머신은 네 칸이라 같은 사진을 칸마다
+   * 따로 URL로 넣고(해제가 서로 엉키지 않게), 합성은 호출자가 첫 칸 한 장만 쓴다.
    */
   const demo = useCallback(async () => {
     setCaptureError(null);
@@ -248,26 +241,15 @@ export function useCaptureSession(
       return;
     }
 
-    const blobs = await Promise.all(
-      DEMO_FILTERS.map((filter) => {
-        const canvas = document.createElement('canvas');
-        canvas.width = base.width;
-        canvas.height = base.height;
-        const context = canvas.getContext('2d');
-        if (!context) return Promise.resolve(null);
-        context.filter = filter;
-        context.drawImage(base, 0, 0);
-        return canvasToBlob(canvas);
-      }),
-    );
-
+    const blob = await canvasToBlob(base);
     if (!mountedRef.current) return;
-    if (blobs.some((blob) => blob === null)) {
+    if (!blob) {
       setCaptureError('사진을 저장하지 못했어요. 다시 시도해 주세요.');
       return;
     }
 
-    apply(fillAllSlots(stateRef.current, blobs.map((blob) => URL.createObjectURL(blob!)), Date.now()));
+    const urls = Array.from({ length: CUT_COUNT }, () => URL.createObjectURL(blob));
+    apply(fillAllSlots(stateRef.current, urls, Date.now()));
   }, [apply, videoRef]);
 
   return {

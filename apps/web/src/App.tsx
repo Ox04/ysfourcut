@@ -1,3 +1,4 @@
+import type { StripOrientation } from '@ysfourcut/imaging';
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, pairingUrl, takeBootstrapCodeFromLocation } from './api/client';
 import {
@@ -32,6 +33,8 @@ export default function App() {
   const [printBusy, setPrintBusy] = useState(false);
   // 장치 패널에서 프로필·모의 오류를 바꾸면 부스가 서버 값을 다시 읽게 한다.
   const [deviceRevision, setDeviceRevision] = useState(0);
+  // 인쇄 배치. 가로(돌려 보기)가 사진 dot이 더 많다.
+  const [orientation, setOrientation] = useState<StripOrientation>('landscape');
   const [designPreview, setDesignPreview] = useState(
     () => import.meta.env.DEV && typeof window !== 'undefined' && window.location.hash.includes('scene='),
   );
@@ -115,6 +118,7 @@ export default function App() {
           <BoothFlow
             hostInstanceId={state.health.hostInstanceId}
             deviceRevision={deviceRevision}
+            orientation={orientation}
             onPrintBusyChange={setPrintBusy}
           />
         )}
@@ -150,6 +154,31 @@ export default function App() {
                     </Button>{' '}
                     {printer.displayName} · {printer.paper.paperWidthDots}dot ·{' '}
                     {printer.paper.dpiX.toFixed(1)}DPI
+                  </li>
+                ))}
+              </ul>
+            </TicketPanel>
+
+            <TicketPanel title="인쇄 배치">
+              <p className="device-panel__meta">
+                가로는 종이를 옆으로 돌려 보는 배치예요. 사진이 크게(점이 더 많이) 나오고 종이가 길어져요.
+              </p>
+              <ul className="device-panel__profiles">
+                {(
+                  [
+                    ['landscape', '가로(돌려 보기)'],
+                    ['portrait', '세로'],
+                  ] as const
+                ).map(([value, label]) => (
+                  <li key={value}>
+                    <Button
+                      size="md"
+                      disabled={printBusy || orientation === value}
+                      onClick={() => setOrientation(value)}
+                    >
+                      {orientation === value ? '사용 중' : '사용하기'}
+                    </Button>{' '}
+                    {label}
                   </li>
                 ))}
               </ul>
