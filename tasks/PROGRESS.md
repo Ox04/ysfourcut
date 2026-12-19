@@ -21,7 +21,7 @@
 | 13 | partial | tasks/handoffs/13.md — `npm run package:win` 신설(웹 빌드+win-x64 self-contained publish, dist/win-x64). wwwroot 자산·한글 폰트·Win32 Skia dll(`libSkiaSharp.dll`) 포함과 Linux `.so` 0건 직접 확인, self-contained 런타임 dll 구조 확인. 웹 129·NET 164 회귀 없음. **Windows 실행(AC-13-03/04) NOT_RUN** — 실제 Windows 머신 필요 |
 | 14 | done | tasks/handoffs/14.md — README에 개발/Windows 배포 실행 구분, 가상 80/58mm·PNG 저장/정리·모의 오류 시험 절, 문제 해결(서버 미실행/401·403/포트 충돌/코드 만료/정리 실패/오류 주입 복구) 추가. docs/HARDWARE_CHECKLIST.md 신설(전부 미체크). 11~13의 partial/NOT_RUN 그대로 보존, 코드 미변경. 독립 검수(Sonnet) 통과, 결함 0건(표 각주 1건 반영) |
 | 90 | done | tasks/handoffs/90.md — AHAPOS **CPP-3000** 확정(80mm/인쇄폭 72mm=576dot/8dot/mm·커터 있음·USB는 Virtual COM VID1FC9 PID2016·라벨 ESC/POS). 후속: Windows 연결 시 COM6(PnP VID 1CBE/0002 — 셀프테스트와 불일치), OEM 드라이버로 `CPP-3000` GDI 큐(203DPI·576dot) 확인, GDI 패턴 1장 종이 정상 출력(사용자 진술, 사진 기록 미보존). 가상 80mm 프리셋의 가로 기하와 실물이 일치함을 직접 대조. astraea를 인증 경로로 읽어 Web Serial+ESC/POS 확인, **`Image` 미사용(텍스트·QR만)**. 어댑터 `SerialEscPosPrinter` 결정, GDI 폐기. AC-90-01/02/03 전부 PASS. **우리 코드로 실제 출력한 적 없음** |
-| 91 | partial | tasks/handoffs/91.md — 시리얼 ESC/POS 어댑터(USB Virtual COM, `GS v 0` 실측 확인) 구현. Smart App Control 때문에 호스트는 WSL에서 실행하고 PowerShell 다리로 COM6 전송. 테스트 인쇄·검수 API, 작은 패턴 종이 PASS(8dot/mm 가로·세로, 576dot, 절단 정상), revision r1-e0a63664dd37c0ab 검증. .NET 171·웹 129. **네컷 3회·재연결 NOT_RUN** |
+| 91 | partial | tasks/handoffs/91.md — 시리얼 ESC/POS 어댑터(USB Virtual COM, `GS v 0` 실측) 구현, 호스트는 WSL + PowerShell 다리로 COM6. 작은 패턴 PASS(8dot/mm), revision 검증 기록. 네컷 2회 출력·감열 번짐 보정(1.8)·미리보기 실제 크기. 남은 것: 네컷 1회·재연결 실패 시험 |
 | 99 | on_demand | 원인 불명 실패가 있을 때만 |
 
 상태는 pending / in_progress / done / partial / blocked / deferred / on_demand를 사용한다. 실제 작업을 시작하거나 끝낼 때만 갱신한다. 환경 때문에 일부 검증이 남으면 done으로 덮지 않고 partial/blocked와 정확한 사유를 적는다.
