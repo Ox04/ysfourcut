@@ -35,6 +35,8 @@ export default function App() {
   const [deviceRevision, setDeviceRevision] = useState(0);
   // 인쇄 배치. 가로(돌려 보기)가 사진 dot이 더 많다.
   const [orientation, setOrientation] = useState<StripOrientation>('landscape');
+  // ponytail: CPP-3000 한 대 기준 값이고 새로고침하면 초기화된다. 프린터가 여러 종류가 되면 프로필로 옮긴다.
+  const [dotGain, setDotGain] = useState(2.4);
   const [designPreview, setDesignPreview] = useState(
     () => import.meta.env.DEV && typeof window !== 'undefined' && window.location.hash.includes('scene='),
   );
@@ -119,6 +121,7 @@ export default function App() {
             hostInstanceId={state.health.hostInstanceId}
             deviceRevision={deviceRevision}
             orientation={orientation}
+            dotGain={dotGain}
             onPrintBusyChange={setPrintBusy}
           />
         )}
@@ -182,6 +185,24 @@ export default function App() {
                   </li>
                 ))}
               </ul>
+            </TicketPanel>
+
+            <TicketPanel title="감열 번짐 보정 (실물 출력)">
+              <p className="device-panel__meta">
+                종이가 미리보기보다 어두우면 올리고, 밝거나 흐리면 내려요. 미리보기도 같은 값으로 종이 밝기를 흉내 내요.
+              </p>
+              <label className="device-panel__meta">
+                <input
+                  type="range"
+                  min={1}
+                  max={3.5}
+                  step={0.1}
+                  value={dotGain}
+                  disabled={printBusy}
+                  onChange={(event) => setDotGain(Number(event.target.value))}
+                />{' '}
+                {dotGain.toFixed(1)}
+              </label>
             </TicketPanel>
 
             {/* 출력 중에는 설정·모의 오류 변경을 막는다. */}

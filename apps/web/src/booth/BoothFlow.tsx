@@ -20,8 +20,6 @@ import { useIdleTimeout, resolveIdleTimeoutMs } from './useIdleTimeout';
 import { usePrinterProfile } from './usePrinterProfile';
 import { useVirtualFault } from './useVirtualFault';
 
-// ponytail: CPP-3000 한 대로 맞춘 값. 프린터가 여러 종류가 되면 프로필 값으로 옮긴다.
-const PHYSICAL_DOT_GAIN = 1.8;
 import type { DeviceReadiness, EditSettings, ResultView } from './types';
 
 // 시작 → 카메라 → 4컷 → 편집 → 가상 출력 → 결과 → 다음 촬영을 한 화면 흐름으로 잇는다.
@@ -52,8 +50,11 @@ export function BoothFlow({
   hostInstanceId = null,
   deviceRevision = 0,
   orientation = 'landscape',
+  dotGain = 1,
   onPrintBusyChange,
 }: {
+  /** 실물 감열 번짐 보정 계수. 장치·점검 패널에서 종이를 보며 맞춘다 */
+  dotGain?: number;
   /** 인쇄 배치. 장치·점검 패널에서 바꾼다 */
   orientation?: StripOrientation;
   /** 이번 세션을 시작할 때 본 호스트 인스턴스. 정리 실패 시 재시작 여부를 판단한다. */
@@ -70,6 +71,8 @@ export function BoothFlow({
   const mirrored = true;
   const capture = useCaptureSession(videoRef, { mirrored });
   const printer = usePrinterProfile(deviceRevision);
+  // 실물 감열지는 점이 번져 어둡게 나온다. 가상 출력에는 번짐이 없으므로 보정하지 않는다.
+  const physicalDotGain = printer.paper?.printerMode === 'physical' ? dotGain : 1;
   const virtualFault = useVirtualFault(deviceRevision);
   const print = usePrintJob();
 
@@ -104,7 +107,7 @@ export function BoothFlow({
     brightness: settings.brightness,
     contrast: settings.contrast,
     // 실물 감열지는 점이 번져 어둡게 나온다. 가상 출력에는 번짐이 없으므로 보정하지 않는다.
-    dotGain: printer.paper?.printerMode === 'physical' ? PHYSICAL_DOT_GAIN : 1,
+    dotGain: physicalDotGain,
     caption: settings.caption,
     dither: settings.dither,
     sessionDate,
@@ -423,7 +426,7 @@ export function BoothFlow({
           printReady={printReady}
           printBlockedReason={printBlockedReason}
           physical={printer.paper?.printerMode === 'physical'}
-          dotGain={printer.paper?.printerMode === 'physical' ? PHYSICAL_DOT_GAIN : 1}
+          dotGain={physicalDotGain}
           dotsPerMm={printer.paper?.dotsPerMmX ?? null}
           onChange={setSettings}
           onRetakeCut={capture.retakeCut}
