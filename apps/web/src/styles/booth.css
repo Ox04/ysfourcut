@@ -538,7 +538,8 @@
 
 .edit {
   display: grid;
-  grid-template-columns: 208px 1fr;
+  /* 스트립 칸은 미리보기의 실제 크기(mm)를 따른다. */
+  grid-template-columns: auto 1fr;
   gap: var(--sp-6);
   align-items: start;
 }
@@ -954,7 +955,7 @@
   }
 
   .edit__strip {
-    width: min(260px, 100%);
+    max-width: 100%;
   }
 
   .edit__controls {

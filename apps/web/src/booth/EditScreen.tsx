@@ -36,6 +36,7 @@ export function EditScreen({
   printBlockedReason,
   physical = false,
   dotGain = 1,
+  dotsPerMm = null,
   busy = false,
   onChange,
   onRetakeCut,
@@ -58,6 +59,8 @@ export function EditScreen({
   physical?: boolean;
   /** 합성에 쓴 감열 번짐 보정 계수. 1보다 크면 미리보기에 같은 번짐을 되돌려 종이 밝기로 보여 준다 */
   dotGain?: number;
+  /** 프로필의 가로 dot 밀도. 있으면 미리보기를 종이와 같은 실제 크기(mm)로 그린다 */
+  dotsPerMm?: number | null;
   /** 전송 중에는 연타·설정 변경을 막는다 */
   busy?: boolean;
   onChange: (next: EditSettings) => void;
@@ -72,7 +75,10 @@ export function EditScreen({
     <div className="edit">
       <figure className={`edit__strip edit__strip--${settings.frame}`} aria-label="네컷 편집 미리보기">
         {preview ? (
-          <div className="edit__stage">
+          <div
+            className="edit__stage"
+            style={dotsPerMm ? { width: `${preview.layout.widthDots / dotsPerMm}mm` } : undefined}
+          >
             {dotGain > 1 && (
               // 보정으로 밝게 올린 점 그림에 번짐을 다시 적용해 종이에서 보일 밝기를 흉내 낸다.
               <svg className="edit__dot-gain-filter" aria-hidden="true" focusable="false">
