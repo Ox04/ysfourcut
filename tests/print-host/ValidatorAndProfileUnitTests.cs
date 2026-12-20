@@ -13,27 +13,17 @@ public sealed class PrinterModeResolverTests
     [Fact]
     public void Defaults_to_virtual()
     {
-        Assert.Equal(PrinterMode.Virtual, PrinterModeResolver.Resolve(null, isWindows: false));
-        Assert.Equal(PrinterMode.Virtual, PrinterModeResolver.Resolve("virtual", isWindows: false));
+        Assert.Equal(PrinterMode.Virtual, PrinterModeResolver.Resolve(null));
+        Assert.Equal(PrinterMode.Virtual, PrinterModeResolver.Resolve("virtual"));
     }
 
     [Fact]
-    public void Refuses_physical_mode_on_non_windows()
-    {
-        var error = Assert.Throws<PrinterModeUnsupportedException>(
-            () => PrinterModeResolver.Resolve("physical", isWindows: false));
-
-        // 자동으로 virtual로 바꾸지 않고 시작을 거부한다.
-        Assert.Contains(ErrorCodes.PlatformUnsupported, error.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Allows_physical_mode_on_windows()
-        => Assert.Equal(PrinterMode.Physical, PrinterModeResolver.Resolve("physical", isWindows: true));
+    public void Allows_physical_mode_for_serial_adapter()
+        => Assert.Equal(PrinterMode.Physical, PrinterModeResolver.Resolve("physical"));
 
     [Fact]
     public void Rejects_unknown_mode()
-        => Assert.Throws<PrinterModeUnsupportedException>(() => PrinterModeResolver.Resolve("real", isWindows: true));
+        => Assert.Throws<PrinterModeUnsupportedException>(() => PrinterModeResolver.Resolve("real"));
 }
 
 public sealed class PrintJobRequestValidatorTests
@@ -213,7 +203,8 @@ public sealed class PrinterProfileTests
     {
         var presets = PrinterProfileStore.LoadPresets(Path.Combine(AppContext.BaseDirectory, "Profiles"));
 
-        Assert.Equal(2, presets.Count);
+        // 가상 2개 + 91번 실물 1개. 서버는 시작 모드에 맞는 종류만 사용한다(Program.cs).
+        Assert.Equal(3, presets.Count);
 
         var eighty = presets.Single(p => p.ProfileId == "virtual-80mm-8dpmm");
         Assert.Equal(640, eighty.Paper.PaperWidthDots);
@@ -226,7 +217,9 @@ public sealed class PrinterProfileTests
         Assert.Equal(384, fiftyEight.Paper.ContentWidthDots);
         Assert.Equal(58, fiftyEight.Paper.PaperWidthMm);
 
-        Assert.All(presets, p => Assert.Equal(ProfileKinds.Virtual, p.Kind));
+        Assert.All(presets.Where(p => p.ProfileId.StartsWith("virtual-", StringComparison.Ordinal)),
+            p => Assert.Equal(ProfileKinds.Virtual, p.Kind));
+        Assert.Equal(ProfileKinds.Hardware, presets.Single(p => p.ProfileId == "ahapos-cpp3000-80mm").Kind);
     }
 }
 

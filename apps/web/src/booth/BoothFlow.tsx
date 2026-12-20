@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_DITHER_METHOD } from '@ysfourcut/imaging';
+import { DEFAULT_DITHER_METHOD, type BleedModel, type StripOrientation } from '@ysfourcut/imaging';
 import { ApiError, api } from '../api/client';
 import { describeError } from '../api/contract';
 import { CameraPreview } from '../camera/CameraPreview';
@@ -19,6 +19,7 @@ import { StartScreen } from './StartScreen';
 import { useIdleTimeout, resolveIdleTimeoutMs } from './useIdleTimeout';
 import { usePrinterProfile } from './usePrinterProfile';
 import { useVirtualFault } from './useVirtualFault';
+
 import type { DeviceReadiness, EditSettings, ResultView } from './types';
 
 // 시작 → 카메라 → 4컷 → 편집 → 가상 출력 → 결과 → 다음 촬영을 한 화면 흐름으로 잇는다.
@@ -48,8 +49,14 @@ type CleanupState = {
 export function BoothFlow({
   hostInstanceId = null,
   deviceRevision = 0,
+  orientation = 'landscape',
+  bleed = null,
   onPrintBusyChange,
 }: {
+  /** 실물 감열 번짐 모델. 장치·점검 패널에서 종이를 보며 맞춘다 */
+  bleed?: BleedModel | null;
+  /** 인쇄 배치. 장치·점검 패널에서 바꾼다 */
+  orientation?: StripOrientation;
   /** 이번 세션을 시작할 때 본 호스트 인스턴스. 정리 실패 시 재시작 여부를 판단한다. */
   hostInstanceId?: string | null;
   /** 장치 패널에서 프로필·모의 오류를 바꾸면 증가한다. 서버 값을 다시 읽는다. */
@@ -64,6 +71,8 @@ export function BoothFlow({
   const mirrored = true;
   const capture = useCaptureSession(videoRef, { mirrored });
   const printer = usePrinterProfile(deviceRevision);
+  // 실물 감열지는 점이 번진다. 가상 출력에는 번짐이 없으므로 일반 디더링을 쓴다.
+  const physicalBleed = printer.paper?.printerMode === 'physical' ? bleed : null;
   const virtualFault = useVirtualFault(deviceRevision);
   const print = usePrintJob();
 
@@ -71,6 +80,8 @@ export function BoothFlow({
   const [sessionDate, setSessionDate] = useState(localDateString);
   const [cleanup, setCleanup] = useState<CleanupState>({ status: 'idle', message: null });
   const [reprintArmed, setReprintArmed] = useState(false);
+  // 데모 촬영이면 첫 칸 사진 한 장만 인쇄한다. 일반 촬영·전체 다시 찍기에서 해제한다.
+  const [demoShot, setDemoShot] = useState(false);
 
   const filled = capture.slots.filter((slot) => slot.imageUrl !== null).length;
   const isCapturing = capture.state.status === 'countdown' || capture.state.status === 'capturing';
@@ -90,10 +101,12 @@ export function BoothFlow({
 
   // 프로필이 바뀌면 원본에서 다시 합성한다(합성 결과를 늘리거나 줄이지 않는다).
   const strip = useStripComposition({
-    photoUrls: isComplete ? photoUrls : [],
+    photoUrls: isComplete ? (demoShot ? photoUrls.slice(0, 1) : photoUrls) : [],
     frame: settings.frame,
+    orientation,
     brightness: settings.brightness,
     contrast: settings.contrast,
+    bleed: physicalBleed,
     caption: settings.caption,
     dither: settings.dither,
     sessionDate,
@@ -137,6 +150,7 @@ export function BoothFlow({
       return;
     }
     setSessionDate(localDateString());
+    setDemoShot(false);
     capture.start();
   }, [camera, capture]);
 
@@ -278,12 +292,20 @@ export function BoothFlow({
   /** 서버가 알려 준 상태만 쓴다. 화면에서 성공을 만들어 내지 않는다. */
   const result: ResultView = useMemo(() => {
     const status = print.state.status;
+    const physical = status?.isPhysical ?? false;
+    const physicalFailure =
+      status?.state === 'failed_before_submit' || status?.state === 'outcome_unknown';
     const state =
       printPhase === 'rendered'
-        ? 'rendered'
+        ? status?.state === 'submitted'
+          ? 'submitted'
+          : 'rendered'
         : printPhase === 'failed'
           ? // 서버 실패든 결과 이미지 수신 실패든 사용자에게는 확정된 실패다(성공을 표시하지 않는다).
-            'virtual_failed'
+            // 실물의 불명확 상태는 종이 확인 안내가 달라야 하므로 그대로 넘긴다.
+            physical && physicalFailure
+            ? status.state
+            : 'virtual_failed'
           : printPhase === 'loading-images'
             ? 'rendering'
             : (status?.state ?? 'accepted');
@@ -294,6 +316,7 @@ export function BoothFlow({
       layout: status?.layout ?? null,
       failureMessage: print.state.failure ? describeError(print.state.failure) : undefined,
       isPartial: print.state.isPartial,
+      physical,
     };
   }, [print.state.failure, print.state.images, print.state.isPartial, print.state.status, printPhase]);
 
@@ -346,7 +369,22 @@ export function BoothFlow({
                 onRetry={() => void camera.start()}
               />
             </div>
-            <figcaption className="booth-flow__camera-caption">카메라 확인용 미리보기</figcaption>
+            <figcaption className="booth-flow__camera-caption">
+              카메라 확인용 미리보기
+              {/* 시연용 지름길: 지금 한 장으로 보정이 조금씩 다른 네 컷을 만든다. */}
+              <Button
+                variant="quiet"
+                className="booth-flow__demo"
+                disabled={camera.status !== 'ready'}
+                onClick={() => {
+                  setSessionDate(localDateString());
+                  setDemoShot(true);
+                  void capture.demo();
+                }}
+              >
+                데모 촬영
+              </Button>
+            </figcaption>
           </figure>
         </div>
       )}
@@ -379,16 +417,25 @@ export function BoothFlow({
           sessionDate={sessionDate}
           preview={
             strip.composition
-              ? { url: strip.composition.previewUrl, layout: strip.composition.layout }
+              ? {
+                  // 실물이면 번짐까지 계산한 종이 모습을 보여 준다(저장·인쇄는 원래 비트맵).
+                  url: strip.composition.simulatedUrl ?? strip.composition.previewUrl,
+                  layout: strip.composition.layout,
+                }
               : null
           }
           isComposing={strip.isComposing}
           previewMessage={previewMessage}
           printReady={printReady}
           printBlockedReason={printBlockedReason}
+          physical={printer.paper?.printerMode === 'physical'}
+          dotsPerMm={printer.paper?.dotsPerMmX ?? null}
           onChange={setSettings}
           onRetakeCut={capture.retakeCut}
-          onRetakeAll={capture.retakeAll}
+          onRetakeAll={() => {
+            setDemoShot(false);
+            capture.retakeAll();
+          }}
           onSavePng={onSavePng}
           onPrint={submitPrint}
         />

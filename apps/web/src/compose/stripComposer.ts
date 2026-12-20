@@ -9,8 +9,13 @@ import {
   createStripLayout,
   normalizeCaption,
   packMonoPage,
+  rotateLayoutCw,
+  rotatePageCw,
+  simulateBleed,
+  type BleedModel,
   type DitherMethod,
   type FrameStyle,
+  type StripOrientation,
   type MonoBitmap,
   type MonoPage,
   type StripLayout,
@@ -28,8 +33,13 @@ export type StripComposeRequest = {
   /** 원본 사진 URL 네 개(브라우저 메모리). 이 함수는 원본을 바꾸지 않는다. */
   photoUrls: readonly (string | null)[];
   frame: FrameStyle;
+  orientation: StripOrientation;
+  /** 사진 칸 수(photoUrls 길이와 같다) */
+  cutCount: number;
   brightness: number;
   contrast: number;
+  /** 실물 감열 번짐 모델. 있으면 번짐을 아는 디더링과 번진 종이 미리보기를 만든다 */
+  bleed: BleedModel | null;
   caption: string;
   dither: DitherMethod;
   /** 촬영 세션 시작 시 고정한 날짜 */
@@ -41,27 +51,35 @@ export type StripComposeRequest = {
 
 export type ComposedStrip = {
   revision: number;
+  /** 인쇄 방향의 배치(가로 배치도 돌린 뒤 좌표) */
   layout: StripLayout;
   page: MonoPage;
   /** 서버로 보낼 형식. 미리보기와 같은 픽셀에서 나온다. */
   bitmap: MonoBitmap;
   /** 화면 표시·PNG 저장용 blob URL(같은 최종 비트맵을 PNG로 인코딩한 것) */
   previewUrl: string;
+  /** 번짐 모델로 예측한 종이 모습(회색). 실물 출력 편집 미리보기용이며 인쇄·저장에는 쓰지 않는다 */
+  simulatedUrl: string | null;
   fontState: PrintFontState;
 };
 
 /** 최종 페이지를 흑백 PNG로 인코딩한다. 화면과 저장이 같은 픽셀을 쓴다. */
-export async function monoPageToPngBlob(page: MonoPage): Promise<Blob> {
+export function monoPageToPngBlob(page: MonoPage): Promise<Blob> {
+  return darknessToPngBlob(page.pixels, page.widthDots, page.heightDots);
+}
+
+/** 어둡기(0 흰색 ~ 1 검정) 배열을 회색 PNG로 만든다. 0/1 비트도 그대로 받는다. */
+async function darknessToPngBlob(darkness: ArrayLike<number>, width: number, height: number): Promise<Blob> {
   const canvas = document.createElement('canvas');
-  canvas.width = page.widthDots;
-  canvas.height = page.heightDots;
+  canvas.width = width;
+  canvas.height = height;
 
   const context = canvas.getContext('2d');
-  if (!context) throw new ImagingError('PHOTO_SIZE_MISMATCH', { expected: page.pixels.length, received: 0 });
+  if (!context) throw new ImagingError('PHOTO_SIZE_MISMATCH', { expected: darkness.length, received: 0 });
 
-  const image = context.createImageData(page.widthDots, page.heightDots);
-  for (let index = 0; index < page.pixels.length; index += 1) {
-    const value = page.pixels[index] ? 0 : 255;
+  const image = context.createImageData(width, height);
+  for (let index = 0; index < darkness.length; index += 1) {
+    const value = Math.round(255 * (1 - darkness[index]));
     const offset = index * 4;
     image.data[offset] = value;
     image.data[offset + 1] = value;
@@ -93,8 +111,13 @@ export async function composeStrip(
   const layout = createStripLayout({
     contentWidthDots: request.contentWidthDots,
     frame: request.frame,
+    orientation: request.orientation,
+    cutCount: request.cutCount,
   });
-  assertLayoutWithinLimits(layout, request.limits);
+  const landscape = request.orientation === 'landscape';
+  // 가로 배치는 돌려서 인쇄하므로 상한은 인쇄 방향 크기로 검사한다.
+  const printedLayout = landscape ? rotateLayoutCw(layout) : layout;
+  assertLayoutWithinLimits(printedLayout, request.limits);
 
   const urls = request.photoUrls;
   if (urls.length !== layout.cuts.length || urls.some((url) => !url)) {
@@ -114,6 +137,7 @@ export async function composeStrip(
     heightDots: layout.photoHeightDots,
     brightness: request.brightness,
     contrast: request.contrast,
+    bleed: request.bleed,
     method: request.dither,
     photos,
   });
@@ -125,9 +149,19 @@ export async function composeStrip(
     dateText: request.sessionDate,
   });
 
-  const page = composeStripPage({ layout, photoBits, textMasks });
+  const composed = composeStripPage({ layout, photoBits, textMasks });
+  const page = landscape ? rotatePageCw(composed) : composed;
   const bitmap = packMonoPage(page);
   const previewUrl = URL.createObjectURL(await monoPageToPngBlob(page));
+  const simulatedUrl = request.bleed
+    ? URL.createObjectURL(
+        await darknessToPngBlob(
+          simulateBleed(page.pixels, page.widthDots, page.heightDots, request.bleed),
+          page.widthDots,
+          page.heightDots,
+        ),
+      )
+    : null;
 
-  return { revision: request.revision, layout, page, bitmap, previewUrl, fontState };
+  return { revision: request.revision, layout: printedLayout, page, bitmap, previewUrl, simulatedUrl, fontState };
 }

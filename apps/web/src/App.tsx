@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { MEASURED_BLEED, type BleedModel, type StripOrientation } from '@ysfourcut/imaging';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError, api, pairingUrl, takeBootstrapCodeFromLocation } from './api/client';
 import {
   SCHEMA_VERSION,
@@ -32,6 +33,19 @@ export default function App() {
   const [printBusy, setPrintBusy] = useState(false);
   // 장치 패널에서 프로필·모의 오류를 바꾸면 부스가 서버 값을 다시 읽게 한다.
   const [deviceRevision, setDeviceRevision] = useState(0);
+  // 인쇄 배치. 가로(돌려 보기)가 사진 dot이 더 많다.
+  const [orientation, setOrientation] = useState<StripOrientation>('landscape');
+  // ponytail: CPP-3000 실측 모델에 세기만 곱한다. 새로고침하면 초기화된다. 프린터가 여러 종류가 되면 프로필로 옮긴다.
+  const [bleedStrength, setBleedStrength] = useState(1);
+  const bleed = useMemo<BleedModel>(
+    () => ({
+      ...MEASURED_BLEED,
+      // 열에 세기를 곱하는 것과 같다.
+      threshold: MEASURED_BLEED.threshold / bleedStrength,
+      span: MEASURED_BLEED.span / bleedStrength,
+    }),
+    [bleedStrength],
+  );
   const [designPreview, setDesignPreview] = useState(
     () => import.meta.env.DEV && typeof window !== 'undefined' && window.location.hash.includes('scene='),
   );
@@ -115,6 +129,8 @@ export default function App() {
           <BoothFlow
             hostInstanceId={state.health.hostInstanceId}
             deviceRevision={deviceRevision}
+            orientation={orientation}
+            bleed={bleed}
             onPrintBusyChange={setPrintBusy}
           />
         )}
@@ -153,6 +169,51 @@ export default function App() {
                   </li>
                 ))}
               </ul>
+            </TicketPanel>
+
+            <TicketPanel title="인쇄 배치">
+              <p className="device-panel__meta">
+                가로는 종이를 옆으로 돌려 보는 배치예요. 사진이 크게(점이 더 많이) 나오고 종이가 길어져요.
+              </p>
+              <ul className="device-panel__profiles">
+                {(
+                  [
+                    ['landscape', '가로(돌려 보기)'],
+                    ['portrait', '세로'],
+                  ] as const
+                ).map(([value, label]) => (
+                  <li key={value}>
+                    <Button
+                      size="md"
+                      disabled={printBusy || orientation === value}
+                      onClick={() => setOrientation(value)}
+                    >
+                      {orientation === value ? '사용 중' : '사용하기'}
+                    </Button>{' '}
+                    {label}
+                  </li>
+                ))}
+              </ul>
+            </TicketPanel>
+
+            <TicketPanel title="감열 번짐 모델 (실물 출력)">
+              <p className="device-panel__meta">
+                번짐 시험지·단계표 실측으로 맞춘 모델이에요. 디더링이 번짐을 미리 계산하고, 편집 미리보기도 번진 종이
+                모습으로 보여 줘요. 종이가 미리보기보다 어두우면 세기를 올리고, 밝으면 내려요.
+              </p>
+              <label className="device-panel__meta">
+                번짐 세기{' '}
+                <input
+                  type="range"
+                  min={0.5}
+                  max={1.5}
+                  step={0.05}
+                  value={bleedStrength}
+                  disabled={printBusy}
+                  onChange={(event) => setBleedStrength(Number(event.target.value))}
+                />{' '}
+                {bleedStrength.toFixed(2)}
+              </label>
             </TicketPanel>
 
             {/* 출력 중에는 설정·모의 오류 변경을 막는다. */}

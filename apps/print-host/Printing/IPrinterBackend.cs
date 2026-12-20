@@ -34,7 +34,9 @@ public sealed record PrinterBackendResult(
     string? FailureCode,
     string? FailureMessage,
     /// <summary>실패했지만 진단용 부분 이미지가 있는 경우. 정상 결과로 표시하지 않는다.</summary>
-    bool IsPartial = false)
+    bool IsPartial = false,
+    /// <summary>실물: 프린터로 보내기 시작한 뒤 실패해 일부가 출력됐을 수 있는 경우.</summary>
+    bool OutcomeUnknown = false)
 {
     public static PrinterBackendResult Failure(string code, string message, long seed)
         => new(false, null, [], null, seed, [], code, message);

@@ -5,6 +5,7 @@ import {
   cancelSession,
   createCaptureState,
   filledCutCount,
+  fillAllSlots,
   isBusy,
   retakeAll,
   retakeCut,
@@ -209,5 +210,24 @@ describe('재촬영과 세션 무효화', () => {
 
     expect(tick(idle).state).toBe(idle);
     expect(tick(idle).effects).toHaveLength(0);
+  });
+});
+
+describe('fillAllSlots (데모 촬영)', () => {
+  it('fills four cuts at once as a new session and releases old photos', () => {
+    const first = fillAllSlots(createCaptureState(), ['a', 'b', 'c', 'd'], 1);
+    expect(first.state.status).toBe('complete');
+    expect(first.state.slots.map((slot) => slot?.url)).toEqual(['a', 'b', 'c', 'd']);
+
+    const second = fillAllSlots(first.state, ['e', 'f', 'g', 'h'], 2);
+    expect(second.state.sessionId).toBe(first.state.sessionId + 1);
+    expect(second.effects).toEqual(['a', 'b', 'c', 'd'].map((url) => ({ type: 'release-url', url })));
+  });
+
+  it('refuses while a countdown is running and hands the new photos back', () => {
+    const counting = startSession(createCaptureState()).state;
+    const result = fillAllSlots(counting, ['a', 'b', 'c', 'd'], 1);
+    expect(result.state).toBe(counting);
+    expect(result.effects).toHaveLength(4);
   });
 });

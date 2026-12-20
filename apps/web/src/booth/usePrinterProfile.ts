@@ -13,6 +13,8 @@ export type PrinterPaper = {
   displayName: string;
   /** 프로필이 알려 준 인쇄 가능 폭(dot) */
   contentWidthDots: number;
+  /** 가로 dot 밀도. 미리보기를 실제 종이 크기(mm)로 그릴 때 쓴다 */
+  dotsPerMmX: number;
   limits: { maxHeightDots: number; maxDecodedBytes: number };
 };
 
@@ -35,6 +37,7 @@ export function usePrinterProfile(reloadKey = 0) {
           printerMode: response.printerMode,
           displayName: response.profile.displayName,
           contentWidthDots: response.profile.paper.contentWidthDots,
+          dotsPerMmX: response.profile.paper.dotsPerMmX,
           limits: {
             maxHeightDots: Math.min(
               response.profile.limits.maxContentHeightDots,

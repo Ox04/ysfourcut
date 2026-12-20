@@ -2,7 +2,7 @@
 // 글자는 사진 디더링 뒤에 얹어 선명하게 남는다. 이 모듈은 DOM에 의존하지 않는다.
 
 import { ImagingError } from './errors';
-import { CUT_COUNT, type StripLayout } from './layout';
+import type { StripLayout } from './layout';
 import { blitBits, blitMask, createMonoPage, dashedHLine, fillRect, strokeRect, type MonoPage } from './page';
 
 /** 브라우저가 그린 글자 마스크. 1 = 검정. */
@@ -47,7 +47,7 @@ export function composeStripPage(input: {
 }): MonoPage {
   const { layout, photoBits, textMasks = [] } = input;
 
-  if (photoBits.length !== CUT_COUNT || photoBits.some((bits) => bits === null)) {
+  if (photoBits.length !== layout.cuts.length || photoBits.some((bits) => bits === null)) {
     throw new ImagingError('CUTS_INCOMPLETE', { received: photoBits.filter(Boolean).length });
   }
 

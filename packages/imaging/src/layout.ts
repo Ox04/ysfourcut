@@ -7,6 +7,13 @@ export type FrameStyle = 'basic' | 'receipt';
 
 export const FRAME_STYLES: readonly FrameStyle[] = ['basic', 'receipt'];
 
+/**
+ * portrait: 종이 폭 방향으로 사진을 세로로 쌓는다.
+ * landscape: 종이를 옆으로 돌려 보는 배치. 사진 세로가 종이 폭을 쓰므로 사진이 더 크다(80mm 기준 약 1.6배 dot).
+ * landscape 배치의 좌표는 "돌려서 보는" 방향이며, 인쇄 전에 rotateLayoutCw·rotatePageCw로 돌린다.
+ */
+export type StripOrientation = 'portrait' | 'landscape';
+
 /** 세로 1열 네 컷 고정. */
 export const CUT_COUNT = 4;
 
@@ -69,8 +76,11 @@ function scaled(value: number, scale: number, minimum: number): number {
 export function createStripLayout(input: {
   contentWidthDots: number;
   frame: FrameStyle;
+  orientation?: StripOrientation;
+  /** 사진 칸 수. 기본 네 컷, 데모는 한 컷 */
+  cutCount?: number;
 }): StripLayout {
-  const { contentWidthDots, frame } = input;
+  const { contentWidthDots, frame, orientation = 'portrait', cutCount = CUT_COUNT } = input;
 
   if (
     !Number.isInteger(contentWidthDots) ||
@@ -85,6 +95,7 @@ export function createStripLayout(input: {
   }
 
   const scale = contentWidthDots / REFERENCE_CONTENT_WIDTH_DOTS;
+  if (orientation === 'landscape') return landscapeLayout(contentWidthDots, frame, scale, cutCount);
 
   // 기준 배치: 좌우 여백 24dot, 사진 간격 12dot, 머리 64dot, 꼬리 104dot.
   const sideMargin = scaled(24, scale, 2);
@@ -105,7 +116,7 @@ export function createStripLayout(input: {
   const footerHeight = scaled(104, scale, 16);
 
   const cuts: Rect[] = [];
-  for (let index = 0; index < CUT_COUNT; index += 1) {
+  for (let index = 0; index < cutCount; index += 1) {
     cuts.push({
       x: photoX,
       y: headerHeight + index * (photoHeightDots + gapDots),
@@ -114,7 +125,7 @@ export function createStripLayout(input: {
     });
   }
 
-  const lastCut = cuts[CUT_COUNT - 1];
+  const lastCut = cuts[cutCount - 1];
   const footerY = lastCut.y + lastCut.height;
   const heightDots = footerY + footerHeight;
 
@@ -147,6 +158,82 @@ export function createStripLayout(input: {
     headerFontDots: scaled(28, scale, 6),
     captionFontDots: scaled(30, scale, 6),
     dateFontDots: scaled(22, scale, 5),
+  };
+}
+
+/**
+ * 돌려서 보는 배치: 위쪽 띠 하나(왼쪽 제목, 오른쪽 문구·날짜) 아래에 사진 네 장을 가로로 놓는다.
+ * 높이 = 종이 인쇄 폭. 너비는 종이 길이 방향이라 상한(maxHeightDots)으로 검사한다.
+ */
+function landscapeLayout(
+  paperWidthDots: number,
+  frame: FrameStyle,
+  scale: number,
+  cutCount: number,
+): StripLayout {
+  const margin = scaled(16, scale, 2);
+  const bandHeight = scaled(64, scale, 12);
+  const rawPhotoHeight = paperWidthDots - bandHeight - margin;
+  const photoHeightDots = rawPhotoHeight - (rawPhotoHeight % CUT_ASPECT_H);
+  const photoWidthDots = (photoHeightDots / CUT_ASPECT_H) * CUT_ASPECT_W;
+  const gapDots = scaled(12, scale, 2);
+  const widthDots = margin * 2 + photoWidthDots * cutCount + gapDots * (cutCount - 1);
+
+  const cuts: Rect[] = [];
+  for (let index = 0; index < cutCount; index += 1) {
+    cuts.push({
+      x: margin + index * (photoWidthDots + gapDots),
+      y: bandHeight,
+      width: photoWidthDots,
+      height: photoHeightDots,
+    });
+  }
+
+  const ruleDots = scaled(2, scale, 1);
+  const ruleY = Math.max(1, bandHeight - ruleDots - Math.max(1, Math.floor(gapDots / 2)));
+  const band: Rect = { x: margin, y: 0, width: widthDots - margin * 2, height: bandHeight };
+  const half = Math.floor(band.width / 2);
+
+  return {
+    widthDots,
+    heightDots: paperWidthDots,
+    frame,
+    cuts,
+    photoWidthDots,
+    photoHeightDots,
+    gapDots,
+    // 띠 하나를 머리·꼬리가 함께 쓴다(구분선도 같은 줄).
+    header: band,
+    footer: band,
+    headerTextRect: { x: margin, y: 0, width: half, height: ruleY },
+    footerTextRect: { x: margin + half, y: 0, width: band.width - half, height: ruleY },
+    headerRuleY: ruleY,
+    footerRuleY: ruleY,
+    ruleDots,
+    headerFontDots: scaled(28, scale, 6),
+    captionFontDots: scaled(24, scale, 6),
+    dateFontDots: scaled(20, scale, 5),
+  };
+}
+
+/** 돌려서 보는 배치의 사각형을 인쇄 방향(시계 방향 90°)으로 옮긴다. 화면의 버튼 위치용이다. */
+export function rotateLayoutCw(layout: StripLayout): StripLayout {
+  const turn = (rect: Rect): Rect => ({
+    x: layout.heightDots - rect.y - rect.height,
+    y: rect.x,
+    width: rect.height,
+    height: rect.width,
+  });
+
+  return {
+    ...layout,
+    widthDots: layout.heightDots,
+    heightDots: layout.widthDots,
+    cuts: layout.cuts.map(turn),
+    header: turn(layout.header),
+    footer: turn(layout.footer),
+    headerTextRect: turn(layout.headerTextRect),
+    footerTextRect: turn(layout.footerTextRect),
   };
 }
 

@@ -34,6 +34,8 @@ export function EditScreen({
   previewMessage,
   printReady,
   printBlockedReason,
+  physical = false,
+  dotsPerMm = null,
   busy = false,
   onChange,
   onRetakeCut,
@@ -52,6 +54,10 @@ export function EditScreen({
   previewMessage?: string;
   printReady: boolean;
   printBlockedReason?: string;
+  /** 실물 프린터 모드면 버튼 문구에서 '가상'을 뺀다 */
+  physical?: boolean;
+  /** 프로필의 가로 dot 밀도. 있으면 미리보기를 종이와 같은 실제 크기(mm)로 그린다 */
+  dotsPerMm?: number | null;
   /** 전송 중에는 연타·설정 변경을 막는다 */
   busy?: boolean;
   onChange: (next: EditSettings) => void;
@@ -66,8 +72,15 @@ export function EditScreen({
     <div className="edit">
       <figure className={`edit__strip edit__strip--${settings.frame}`} aria-label="네컷 편집 미리보기">
         {preview ? (
-          <div className="edit__stage">
-            <img className="edit__stage-image" src={preview.url} alt="최종 인쇄 미리보기 네컷" />
+          <div
+            className="edit__stage"
+            style={dotsPerMm ? { width: `${preview.layout.widthDots / dotsPerMm}mm` } : undefined}
+          >
+            <img
+              className="edit__stage-image"
+              src={preview.url}
+              alt="최종 인쇄 미리보기 네컷"
+            />
             {preview.layout.cuts.map((cut, index) => (
               <button
                 key={slots[index]?.index ?? index + 1}
@@ -170,7 +183,7 @@ export function EditScreen({
             onClick={onPrint}
             aria-describedby={!printReady ? 'edit-print-blocked' : undefined}
           >
-            {busy ? '보내는 중…' : '가상 출력'}
+            {busy ? '보내는 중…' : physical ? '출력' : '가상 출력'}
           </Button>
         </div>
         {!printReady && (

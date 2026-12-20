@@ -5,6 +5,7 @@ import type { MonoPage } from './page';
 
 export const IMAGING_PACKAGE_NAME = '@ysfourcut/imaging';
 
+export * from './bleed';
 export * from './compose';
 export * from './dither';
 export * from './errors';

@@ -1,5 +1,3 @@
-using YsFourcut.Host.Contracts;
-
 namespace YsFourcut.Host.Printing;
 
 public enum PrinterMode
@@ -19,11 +17,12 @@ public static class PrinterModeNames
 
 /// <summary>
 /// 서버 시작 설정에서 출력 모드를 정한다. 클라이언트가 요청마다 실제 출력을 지정할 수 없다.
-/// Linux에서 physical 선택은 거부한다 (WSL_DEVELOPMENT.md 5절). 자동으로 virtual로 바꾸지 않는다.
+/// 91번에서 실물 경로가 GDI가 아닌 시리얼 ESC/POS로 정해져 Linux/WSL에서도 physical을 허용한다
+/// (WSL은 Windows COM 포트를 PowerShell 다리로 쓴다). 자동으로 다른 모드로 바꾸지 않는다.
 /// </summary>
 public static class PrinterModeResolver
 {
-    public static PrinterMode Resolve(string? configuredMode, bool isWindows)
+    public static PrinterMode Resolve(string? configuredMode)
     {
         var value = string.IsNullOrWhiteSpace(configuredMode)
             ? PrinterModeNames.Virtual
@@ -32,10 +31,7 @@ public static class PrinterModeResolver
         return value switch
         {
             PrinterModeNames.Virtual => PrinterMode.Virtual,
-            PrinterModeNames.Physical when isWindows => PrinterMode.Physical,
-            PrinterModeNames.Physical => throw new PrinterModeUnsupportedException(
-                $"{ErrorCodes.PlatformUnsupported}: physical 모드는 Windows에서만 사용할 수 있습니다. " +
-                "현재 OS에서는 실물 출력 어댑터를 시작하지 않습니다. PrinterMode=virtual로 실행하세요."),
+            PrinterModeNames.Physical => PrinterMode.Physical,
             _ => throw new PrinterModeUnsupportedException(
                 $"알 수 없는 PrinterMode 값입니다: '{configuredMode}'. virtual 또는 physical만 사용합니다."),
         };

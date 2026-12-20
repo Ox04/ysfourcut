@@ -131,6 +131,27 @@ export function cancelSession(state: CaptureState): CaptureResult {
   };
 }
 
+/**
+ * 데모 촬영: 한 순간에 만든 네 장을 새 세션으로 한 번에 채운다. 촬영 중이면 받지 않고 새 URL을 돌려보낸다.
+ * 이전 세션의 사진은 해제한다.
+ */
+export function fillAllSlots(state: CaptureState, urls: readonly string[], nowMs: number): CaptureResult {
+  if (isBusy(state) || urls.length !== CUT_COUNT) {
+    return { state, effects: urls.map((url) => ({ type: 'release-url', url }) as const) };
+  }
+
+  return {
+    state: {
+      ...createCaptureState(),
+      sessionId: state.sessionId + 1,
+      captureToken: state.captureToken + 1,
+      status: 'complete',
+      slots: urls.map((url) => ({ url, capturedAtMs: nowMs })),
+    },
+    effects: releaseAll(state),
+  };
+}
+
 /** 1초 경과. 0에 닿으면 캡처를 요청한다. */
 export function tick(state: CaptureState): CaptureResult {
   if (state.status !== 'countdown' || state.secondsLeft === null || state.targetCut === null) {

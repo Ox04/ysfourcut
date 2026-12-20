@@ -111,6 +111,19 @@ public sealed record UpdatePrinterProfileRequest(
     string? ExpectedRevision,
     string? CutStyle);
 
+/// <summary>실물 검수용 테스트 패턴 인쇄. 서버가 패턴을 만들며 클라이언트는 비트맵을 보내지 않는다.</summary>
+public sealed record PrinterTestRequest(
+    int? SchemaVersion,
+    string? ClientJobId,
+    string? ProfileRevision);
+
+/// <summary>운영자가 테스트 인쇄의 종이 결과를 보고 확인했다는 기록. 이 revision만 검증됨으로 표시한다.</summary>
+public sealed record VerifyPrinterProfileRequest(
+    int? SchemaVersion,
+    string? TestJobId,
+    string? ProfileRevision,
+    bool? PaperConfirmed);
+
 // ── 출력 작업 (05번에서 접수 구현) ────────────────────────────────────────────
 
 public sealed record PrintJobRequest(
