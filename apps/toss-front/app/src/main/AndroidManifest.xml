@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- PC 출력 호스트(127.0.0.1:4317, adb reverse)에만 접속한다 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:label="Booth"
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
 
         <!-- HOME 카테고리: 부팅하면, 그리고 홈 버튼을 누르면 이 화면이 뜬다 -->

@@ -8,6 +8,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -29,7 +30,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.WindowManager;
+import android.view.TextureView;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -39,6 +42,9 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
+
+import org.json.JSONObject;
 
 /**
  * 사진 부스 조작부 (iOS 앱처럼 보이고 움직이는 UI).
@@ -50,27 +56,28 @@ import java.util.Locale;
  * - Device Owner면 잠금 모드(Lock Task)로 알림센터·최근 앱·다른 앱 실행을 막는다.
  * - 관리자: 큰 제목 "포토부스"를 2초 안에 5번 누르면 관리자 시트가 열린다.
  *
- * 촬영·출력은 아직 PC와 연결 전이라 흉내만 낸다.
+ * 촬영은 기기 카메라, 합성은 기기 안(Strip), 출력은 PC 호스트의 POST /api/print-jobs(Host).
  */
 public class MainActivity extends Activity {
 
     // ---------------- 부스 설정값 ----------------
 
-    static final String[] FRAMES = {"화이트", "블랙", "파스텔", "필름"};
-    static final int[][] FRAME_COLORS = {
-            {0xFFFFFFFF, 0xFFF2F2F7}, {0xFF2C2C2E, 0xFF000000},
-            {0xFFFFD1DC, 0xFFC9E4FF}, {0xFFE9C46A, 0xFF9C7A45}};
-    static final String[] FILTERS = {"원본", "흑백", "따뜻하게", "필름"};
+    // 출력은 흑백 감열지라 프레임은 웹과 같은 두 가지(기본 구분선 / 영수증 점선 테두리)다.
+    static final String[] FRAMES = {"기본", "영수증"};
+    static final int[][] FRAME_COLORS = {{0xFFFFFFFF, 0xFFF2F2F7}, {0xFFFFFDF5, 0xFFF1EBDD}};
+    // 필터 = 웹과 같은 밝기·대비(-100~100) 묶음
+    static final String[] FILTERS = {"기본", "밝게", "선명하게", "부드럽게"};
+    static final int[][] FILTER_TONE = {{0, 0}, {20, 0}, {0, 30}, {12, -20}};
     static final int[][] FILTER_COLORS = {
-            {0xFFFFC3A0, 0xFF7FB8FF}, {0xFFE5E5E5, 0xFF3A3A3A},
-            {0xFFFFD580, 0xFFFF7A59}, {0xFFC8B68A, 0xFF4E6E58}};
+            {0xFFD9D9D9, 0xFF4A4A4A}, {0xFFF5F5F5, 0xFF8A8A8A},
+            {0xFFFFFFFF, 0xFF1C1C1C}, {0xFFE8E8E8, 0xFF7A7A7A}};
     static final int[] TIMERS = {3, 5, 10};
 
     private int frameIndex = 0;
     private int filterIndex = 0;
     private int timerIndex = 0;
     private int people = 2;
-    private int prints = 2;
+    private final Host host = new Host();
 
     // ---------------- 화면 ----------------
 
@@ -100,6 +107,10 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         Ui.loadFonts(this);
+        loadDeviceSettings();
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.CAMERA}, 1);
+        }
         density = getResources().getDisplayMetrics().density;
         screenW = getResources().getDisplayMetrics().widthPixels;
         screenH = getResources().getDisplayMetrics().heightPixels;
@@ -715,6 +726,10 @@ public class MainActivity extends Activity {
 
     // ---------------- 촬영 (전체 화면) ----------------
 
+    /**
+     * 촬영 → 합성 → 출력 한 흐름. 사진은 이 시트가 살아 있는 동안 메모리에만 있고 저장하지 않는다.
+     * PC에는 최종 흑백 비트맵만 보낸다(같은 POST /api/print-jobs 계약).
+     */
     private void openShoot() {
         if (sheet != null) return;
         LinearLayout body = new LinearLayout(this);
@@ -728,18 +743,68 @@ public class MainActivity extends Activity {
         body.addView(summary, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // 무대: 카메라(4:3) + 찍은 컷 썸네일, 다 찍으면 결과 영수증으로 바뀐다
         FrameLayout stage = new FrameLayout(this);
-        TextView count = text("", 170, Color.WHITE, Ui.light);
+        LinearLayout live = new LinearLayout(this);
+        live.setOrientation(LinearLayout.VERTICAL);
+        live.setGravity(Gravity.CENTER_HORIZONTAL);
+        int camW = screenW - dp(40), camH = camW * 3 / 4;
+        FrameLayout camBox = new FrameLayout(this);
+        camBox.setClipToOutline(true);
+        camBox.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(22));
+            }
+        });
+        camBox.setBackgroundColor(0xFF1C1C1E);
+        TextureView tv = new TextureView(this);
+        camBox.addView(tv, match());
+        TextView count = text("", 150, Color.WHITE, Ui.light);
         count.setGravity(Gravity.CENTER);
-        stage.addView(count, match());
-        StripView strip = new StripView(this);
-        strip.set(frameIndex, filterIndex, 0);
-        FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(dp(96), dp(240), Gravity.END | Gravity.CENTER_VERTICAL);
-        stage.addView(strip, sl);
+        count.setShadowLayer(dp(12), 0, 0, 0x66000000);
+        camBox.addView(count, match());
         View flash = new View(this);
         flash.setBackgroundColor(Color.WHITE);
         flash.setAlpha(0f);
-        stage.addView(flash, match());
+        camBox.addView(flash, match());
+        LinearLayout.LayoutParams cbl = new LinearLayout.LayoutParams(camW, camH);
+        cbl.topMargin = dp(20);
+        live.addView(camBox, cbl);
+
+        LinearLayout thumbs = new LinearLayout(this);
+        thumbs.setGravity(Gravity.CENTER);
+        final ImageView[] slots = new ImageView[4];
+        int tw = (camW - dp(12) * 3) / 4;
+        for (int i = 0; i < 4; i++) {
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            GradientDrawable sg = new GradientDrawable();
+            sg.setColor(0xFF1C1C1E);
+            sg.setCornerRadius(dp(10));
+            iv.setBackground(sg);
+            iv.setClipToOutline(true);
+            LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(tw, tw * 3 / 4);
+            if (i > 0) l.leftMargin = dp(12);
+            thumbs.addView(iv, l);
+            slots[i] = iv;
+        }
+        LinearLayout.LayoutParams thl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        thl.topMargin = dp(16);
+        live.addView(thumbs, thl);
+        stage.addView(live, match());
+
+        ImageView result = new ImageView(this);
+        result.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        result.setAdjustViewBounds(true);
+        result.setElevation(dp(16));
+        result.setVisibility(View.GONE);
+        FrameLayout.LayoutParams rl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL);
+        rl.topMargin = dp(12);
+        rl.bottomMargin = dp(12);
+        stage.addView(result, rl);
         body.addView(stage, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         TextView hint = text("준비되면 아래 버튼을 눌러 주세요", 17, 0xB3FFFFFF, Ui.medium);
@@ -748,96 +813,168 @@ public class MainActivity extends Activity {
         body.addView(hint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 촬영 끝나면 나타나는 출력 매수 줄
-        LinearLayout printRow = new LinearLayout(this);
-        printRow.setGravity(Gravity.CENTER_VERTICAL);
-        printRow.setPadding(dp(16), dp(10), dp(12), dp(10));
-        GradientDrawable prg = new GradientDrawable();
-        prg.setColor(0xFF1C1C1E);
-        prg.setCornerRadius(dp(12));
-        printRow.setBackground(prg);
-        TextView pl = text("출력 매수", 17, Color.WHITE, Ui.regular);
-        printRow.addView(pl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView pn = text(prints + "장", 17, Ios.GRAY, Ui.regular);
-        pn.setPadding(0, 0, dp(12), 0);
-        printRow.addView(pn);
-        Ios.Stepper ps = new Ios.Stepper(this, prints, 1, 4, v -> {
-            if (v == Integer.MIN_VALUE) {
-                shake(pn);
-                return;
-            }
-            int dir = v > prints ? 1 : -1;
-            prints = v;
-            roll(pn, v + "장", dir);
-        });
-        ps.setDarkMode();
-        printRow.addView(ps, new LinearLayout.LayoutParams(dp(94), dp(32)));
-        printRow.setVisibility(View.GONE);
-        LinearLayout.LayoutParams prl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        prl.bottomMargin = dp(12);
-        body.addView(printRow, prl);
-
         final Sheet[] me = new Sheet[1];
-        final int[] stage2 = {0}; // 0 촬영 전, 1 촬영 중, 2 촬영 끝, 3 출력 중
+        final Bitmap[] shots = new Bitmap[4];
+        final Strip.Result[] composed = new Strip.Result[1];
+        final JSONObject[] profile = new JSONObject[1];
+        final int[] step = {0}; // 0 촬영 전, 1 촬영 중, 2 만드는 중, 3 완성, 4 출력 중, 5 끝
         final TextView[] btn = new TextView[1];
-        btn[0] = filledButton("촬영 시작", Ios.RED, () -> {
-            if (stage2[0] == 0) {
-                stage2[0] = 1;
-                btn[0].animate().alpha(0.35f).setDuration(150).start();
-                btn[0].setText("촬영 중…");
-                hint.setText("화면을 보세요!");
-                shootSequence(me[0], 0, count, flash, strip, () -> {
-                    stage2[0] = 2;
-                    hint.setText("완성! 마음에 드나요?");
-                    btn[0].setText("출력하기");
-                    btn[0].animate().alpha(1f).setDuration(150).start();
-                    printRow.setVisibility(View.VISIBLE);
-                    printRow.setAlpha(0f);
-                    printRow.setTranslationY(dp(20));
-                    new Spring(1f, 300f, 0.8f, p -> {
-                        printRow.setAlpha(1f - p);
-                        printRow.setTranslationY(p * dp(20));
-                    }).animateTo(0f);
-                    pop(btn[0], 0.9f);
+        final Cam cam = new Cam(this, tv, msg -> {
+            hint.setText(msg);
+            hint.setTextColor(Ios.RED);
+        });
+
+        // 시트를 여는 동안 PC 연결·프린터 폭을 미리 확인한다
+        new Thread(() -> {
+            try {
+                JSONObject p = host.profile().getJSONObject("profile");
+                main.post(() -> profile[0] = p);
+            } catch (Exception e) {
+                main.post(() -> {
+                    if (sheet == me[0] && step[0] == 0) hint.setText("PC 출력 프로그램에 아직 연결되지 않았어요");
                 });
-            } else if (stage2[0] == 2) {
-                stage2[0] = 3;
-                btn[0].setText("출력 중…");
-                btn[0].animate().alpha(0.35f).setDuration(150).start();
-                main.postDelayed(() -> {
+            }
+        }).start();
+
+        TextView again = text("다시 찍기", 17, 0xFF0A84FF, Ui.medium);
+        again.setGravity(Gravity.CENTER);
+        again.setVisibility(View.GONE);
+
+        Runnable reset = () -> {
+            step[0] = 0;
+            for (int i = 0; i < 4; i++) {
+                shots[i] = null;
+                slots[i].setImageDrawable(null);
+            }
+            composed[0] = null;
+            result.setVisibility(View.GONE);
+            live.setVisibility(View.VISIBLE);
+            live.setAlpha(1f);
+            again.setVisibility(View.GONE);
+            hint.setTextColor(0xB3FFFFFF);
+            hint.setText("준비되면 아래 버튼을 눌러 주세요");
+            setButton(btn[0], "촬영 시작", Ios.RED, 1f);
+        };
+
+        btn[0] = filledButton("촬영 시작", Ios.RED, () -> {
+            if (step[0] == 0) {
+                step[0] = 1;
+                setButton(btn[0], "촬영 중…", Ios.RED, 0.35f);
+                hint.setTextColor(0xB3FFFFFF);
+                hint.setText("화면을 보세요!");
+                shootSequence(me[0], 0, count, flash, cam, shots, slots, () -> {
+                    step[0] = 2;
+                    hint.setText("사진을 만드는 중…");
+                    setButton(btn[0], "만드는 중…", Ios.RED, 0.35f);
+                    int width = profile[0] == null ? 576
+                            : profile[0].optJSONObject("paper").optInt("contentWidthDots", 576);
+                    int[] tone = FILTER_TONE[filterIndex];
+                    boolean receipt = frameIndex == 1;
+                    String date = new SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(new Date());
+                    new Thread(() -> {
+                        Strip.Result r = Strip.compose(shots, width, receipt, tone[0], tone[1], "", date, Ui.bold);
+                        Bitmap paper = r.paperPreview();
+                        main.post(() -> {
+                            if (sheet != me[0]) return;
+                            composed[0] = r;
+                            step[0] = 3;
+                            showResult(live, result, paper);
+                            hint.setText("완성! 마음에 드나요?");
+                            setButton(btn[0], "출력하기", Ios.BLUE, 1f);
+                            pop(btn[0], 0.9f);
+                            again.setVisibility(View.VISIBLE);
+                        });
+                    }).start();
+                });
+            } else if (step[0] == 3) {
+                step[0] = 4;
+                again.setVisibility(View.INVISIBLE);
+                setButton(btn[0], "출력 중…", Ios.BLUE, 0.35f);
+                hint.setTextColor(0xB3FFFFFF);
+                hint.setText("프린터로 보내는 중…");
+                printStrip(composed[0], (ok, retry, message) -> {
                     if (sheet != me[0]) return;
-                    btn[0].setText("완료! 프린터에서 가져가세요");
-                    btn[0].animate().alpha(1f).setDuration(150).start();
-                    GradientDrawable gg = new GradientDrawable();
-                    gg.setColor(Ios.GREEN);
-                    gg.setCornerRadius(dp(14));
-                    btn[0].setBackground(gg);
-                    pop(btn[0], 1.08f);
-                    main.postDelayed(() -> {
-                        if (sheet == me[0]) dismissSheet();
-                    }, 1800);
-                }, 1500);
+                    if (ok) {
+                        step[0] = 5;
+                        hint.setText(message);
+                        setButton(btn[0], "완료! 프린터에서 가져가세요", Ios.GREEN, 1f);
+                        pop(btn[0], 1.08f);
+                        main.postDelayed(() -> {
+                            if (sheet == me[0]) dismissSheet();
+                        }, 2500);
+                    } else {
+                        // 실패해도 자동으로 다시 보내지 않는다. 다시 시도는 사람이 누를 때만.
+                        step[0] = 3;
+                        hint.setTextColor(0xFFFF6961);
+                        hint.setText(message);
+                        setButton(btn[0], retry ? "다시 시도" : "그래도 다시 출력", Ios.BLUE, 1f);
+                        shake(hint);
+                        again.setVisibility(View.VISIBLE);
+                    }
+                });
             }
         });
         body.addView(btn[0], new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
+        Ui.pressable(again, 0.95f, () -> {
+            if (step[0] == 3) reset.run();
+        });
+        body.addView(again, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
 
         me[0] = new Sheet(this, true, true, "촬영", null, "닫기", body, presenter);
         presentSheet(me[0]);
     }
 
-    private void shootSequence(Sheet s, int shot, TextView count, View flash, StripView strip, Runnable done) {
+    private void setButton(TextView b, String label, int color, float alpha) {
+        b.setText(label);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(14));
+        b.setBackground(g);
+        b.animate().alpha(alpha).setDuration(150).start();
+    }
+
+    /** 결과 영수증이 프린터에서 나오듯 위에서 내려온다. 카메라 화면은 흐려지며 사라진다. */
+    private void showResult(View live, ImageView result, Bitmap paper) {
+        result.setImageBitmap(paper);
+        result.setVisibility(View.VISIBLE);
+        live.animate().alpha(0f).setDuration(220).withEndAction(() -> live.setVisibility(View.GONE)).start();
+        result.post(() -> {
+            float h = result.getHeight();
+            new Spring(1f, 160f, 0.86f, v -> {
+                result.setTranslationY(-v * h * 0.6f);
+                result.setAlpha(Ui.clamp(1f - v * 1.4f, 0, 1));
+            }).animateTo(0f);
+        });
+    }
+
+    private void shootSequence(Sheet s, int shot, TextView count, View flash, Cam cam, Bitmap[] shots,
+                               ImageView[] slots, Runnable done) {
         if (sheet != s) return;
         if (shot >= 4) {
             count.setText("");
+            cam.stop(); // 카메라를 놓아 합성에 메모리를 쓴다
             done.run();
             return;
         }
         countdown(s, TIMERS[timerIndex], count, () -> {
             count.setText("");
+            Bitmap b = cam.grab();
+            if (b == null) {
+                // 미리보기가 아직 없으면 같은 컷을 다시 센다
+                main.postDelayed(() -> shootSequence(s, shot, count, flash, cam, shots, slots, done), 500);
+                return;
+            }
+            shots[shot] = b;
             new Spring(0.95f, 60f, 1f, v -> flash.setAlpha(Ui.clamp(v, 0, 1))).animateTo(0f);
-            strip.reveal(shot + 1);
-            main.postDelayed(() -> shootSequence(s, shot + 1, count, flash, strip, done), 900);
+            ImageView iv = slots[shot];
+            iv.setImageBitmap(b);
+            iv.setScaleX(0f);
+            iv.setScaleY(0f);
+            new Spring(0f, 320f, 0.55f, v -> {
+                iv.setScaleX(v);
+                iv.setScaleY(v);
+            }).animateTo(1f);
+            main.postDelayed(() -> shootSequence(s, shot + 1, count, flash, cam, shots, slots, done), 900);
         });
     }
 
@@ -852,6 +989,94 @@ public class MainActivity extends Activity {
         new Spring(0f, 300f, 1f, a -> count.setAlpha(Ui.clamp(a, 0, 1))).animateTo(1f);
         pop(count, 1.6f);
         main.postDelayed(() -> countdown(s, n - 1, count, done), 1000);
+    }
+
+    // ---------------- 출력 (PC 호스트) ----------------
+
+    interface PrintDone {
+        void done(boolean ok, boolean retryable, String message);
+    }
+
+    /**
+     * 같은 비트맵을 한 번 접수하고 끝 상태까지 지켜본다. 누를 때마다 새 clientJobId라서
+     * 한 번 누르면 한 장이다. outcome_unknown은 종이를 확인하라고 알리고 다시 보내지 않는다.
+     */
+    private void printStrip(Strip.Result r, PrintDone cb) {
+        String jobId = UUID.randomUUID().toString();
+        new Thread(() -> {
+            boolean ok = false, retry = true;
+            String msg;
+            try {
+                JSONObject profile = host.profile().getJSONObject("profile");
+                int width = profile.getJSONObject("paper").getInt("contentWidthDots");
+                if (width != r.width) throw new Host.HostError("WIDTH_CHANGED", 0, "");
+                JSONObject job = host.submit(jobId, profile, r);
+                long until = SystemClock.elapsedRealtime() + 60_000;
+                String state = job.getString("state");
+                while (!isTerminal(state) && SystemClock.elapsedRealtime() < until) {
+                    Thread.sleep(600);
+                    job = host.job(jobId);
+                    state = job.getString("state");
+                }
+                switch (state) {
+                    case "submitted":
+                        ok = true;
+                        msg = "출력했어요";
+                        break;
+                    case "rendered":
+                        ok = true;
+                        msg = "가상 출력으로 처리했어요 (PC 화면에서 확인)";
+                        break;
+                    case "outcome_unknown":
+                        retry = false;
+                        msg = "출력 결과를 확인할 수 없어요. 종이가 나왔는지 먼저 확인해 주세요";
+                        break;
+                    case "failed_before_submit":
+                    case "virtual_failed":
+                        msg = failureMessage(job.optJSONObject("failure"));
+                        break;
+                    default:
+                        retry = false;
+                        msg = "출력 상태를 끝까지 확인하지 못했어요. 종이를 확인해 주세요";
+                }
+            } catch (Host.HostError e) {
+                msg = errorMessage(e);
+            } catch (Exception e) {
+                msg = "출력하지 못했어요 (" + e.getMessage() + ")";
+            }
+            final boolean fOk = ok, fRetry = retry;
+            final String fMsg = msg;
+            main.post(() -> cb.done(fOk, fRetry, fMsg));
+        }).start();
+    }
+
+    private static boolean isTerminal(String state) {
+        return !"accepted".equals(state) && !"rendering".equals(state) && !"submitting".equals(state);
+    }
+
+    private static String failureMessage(JSONObject failure) {
+        String code = failure == null ? "" : failure.optString("code");
+        if ("PRINTER_NOT_FOUND".equals(code)) return "프린터를 찾지 못했어요. 전원과 USB 연결을 확인한 뒤 다시 시도해 주세요";
+        String m = failure == null ? "" : failure.optString("message");
+        return m.isEmpty() ? "프린터로 보내지 못했어요. 다시 시도해 주세요" : m;
+    }
+
+    private static String errorMessage(Host.HostError e) {
+        switch (e.code) {
+            case "NETWORK":
+            case "PAIR_FAILED":
+                return "PC 출력 프로그램에 연결하지 못했어요. PC 프로그램과 연결 케이블을 확인해 주세요";
+            case "PRINTER_BUSY":
+                return "다른 출력이 진행 중이에요. 잠시 후 다시 시도해 주세요";
+            case "PROFILE_UNVERIFIED":
+                return "프린터 검수가 아직 안 됐어요. 직원을 불러 주세요";
+            case "WIDTH_CHANGED":
+            case "PROFILE_CHANGED":
+                return "프린터 설정이 바뀌었어요. 다시 찍어 주세요";
+            default:
+                return e.getMessage() == null || e.getMessage().isEmpty()
+                        ? "출력하지 못했어요 (" + e.code + ")" : e.getMessage();
+        }
     }
 
     // =====================================================================
@@ -873,9 +1098,105 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------------- 기기별 보정값 (재부팅해도 유지) ----------------
+
+    private android.content.SharedPreferences prefs() {
+        return getSharedPreferences("device", MODE_PRIVATE);
+    }
+
+    private void loadDeviceSettings() {
+        android.content.SharedPreferences p = prefs();
+        Cam.cameraId = p.getString("cameraId", null);
+        Cam.extraRotation = p.getInt("rotation", 0);
+        Cam.mirror = p.getBoolean("mirror", true);
+        Strip.bleedStrength = p.getFloat("bleed", 1f);
+    }
+
+    private void saveDeviceSettings() {
+        prefs().edit().putString("cameraId", Cam.cameraId).putInt("rotation", Cam.extraRotation)
+                .putBoolean("mirror", Cam.mirror).putFloat("bleed", Strip.bleedStrength).apply();
+    }
+
+    /** 관리자 시트의 "카메라·출력" 묶음. 값은 누를 때마다 다음 값으로 돌아간다. */
+    private void addDeviceSection(LinearLayout body) {
+        body.addView(sectionHeader("카메라·출력"));
+        LinearLayout g = group();
+        String[] ids;
+        try {
+            ids = ((android.hardware.camera2.CameraManager) getSystemService(CAMERA_SERVICE)).getCameraIdList();
+        } catch (Exception e) {
+            ids = new String[0];
+        }
+        final String[] camIds = ids;
+        TextView camV = text(Cam.cameraId != null ? Cam.cameraId : (camIds.length > 0 ? camIds[0] : "없음"),
+                17, Ios.GRAY, Ui.regular);
+        LinearLayout r1 = listRow(settingsIcon(Ui.G_CAMERA, Ios.GRAY), "카메라", camV);
+        rowPressable(r1, () -> {
+            if (camIds.length == 0) return;
+            String cur = camV.getText().toString();
+            int i = 0;
+            while (i < camIds.length && !camIds[i].equals(cur)) i++;
+            Cam.cameraId = camIds[(i + 1) % camIds.length];
+            camV.setText(Cam.cameraId);
+            saveDeviceSettings();
+        });
+        g.addView(r1);
+        g.addView(separator(dp(60)));
+        TextView rotV = text(Cam.extraRotation + "°", 17, Ios.GRAY, Ui.regular);
+        LinearLayout r2 = listRow(settingsIcon(Ui.G_CAMERA, Ios.ORANGE), "미리보기 회전", rotV);
+        rowPressable(r2, () -> {
+            Cam.extraRotation = (Cam.extraRotation + 90) % 360;
+            rotV.setText(Cam.extraRotation + "°");
+            saveDeviceSettings();
+        });
+        g.addView(r2);
+        g.addView(separator(dp(60)));
+        TextView mirV = text(Cam.mirror ? "켬" : "끔", 17, Ios.GRAY, Ui.regular);
+        LinearLayout r3 = listRow(settingsIcon(Ui.G_CAMERA, Ios.INDIGO), "좌우 반전", mirV);
+        rowPressable(r3, () -> {
+            Cam.mirror = !Cam.mirror;
+            mirV.setText(Cam.mirror ? "켬" : "끔");
+            saveDeviceSettings();
+        });
+        g.addView(r3);
+        g.addView(separator(dp(60)));
+        TextView bleedV = text(String.format(Locale.US, "%.1f", Strip.bleedStrength), 17, Ios.GRAY, Ui.regular);
+        LinearLayout r4 = listRow(settingsIcon(Ui.G_PRINTER, Ios.GRAY), "번짐 세기", bleedV);
+        rowPressable(r4, () -> {
+            float v = Math.round(Strip.bleedStrength * 10) / 10f + 0.1f;
+            Strip.bleedStrength = v > 1.5f ? 0.5f : v;
+            bleedV.setText(String.format(Locale.US, "%.1f", Strip.bleedStrength));
+            saveDeviceSettings();
+        });
+        g.addView(r4);
+        g.addView(separator(dp(60)));
+        TextView pcV = text("확인", 17, Ios.BLUE, Ui.regular);
+        LinearLayout r5 = listRow(settingsIcon(Ui.G_PRINTER, Ios.GREEN), "PC 출력 프로그램", pcV);
+        rowPressable(r5, () -> {
+            pcV.setText("확인 중…");
+            new Thread(() -> {
+                String v;
+                try {
+                    JSONObject p = host.profile();
+                    v = ("physical".equals(p.optString("printerMode")) ? "실물 · " : "가상 · ")
+                            + p.getJSONObject("profile").optString("displayName");
+                } catch (Exception e) {
+                    v = "연결 안 됨";
+                }
+                String fv = v;
+                main.post(() -> pcV.setText(fv));
+            }).start();
+        });
+        g.addView(r5);
+        body.addView(g);
+        body.addView(sectionFooter("번짐 세기는 종이가 미리보기보다 어두우면 올리고, 밝으면 내려요.\n"
+                + "PC와는 adb reverse로 연결해요(apps/toss-front/build.sh install)."));
+    }
+
     private void openAdmin() {
         if (sheet != null) return;
         LinearLayout body = sheetBody();
+        addDeviceSection(body);
         body.addView(sectionHeader("기기"));
         LinearLayout g = group();
         Object[][] rows = {
