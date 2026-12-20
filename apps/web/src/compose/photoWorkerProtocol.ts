@@ -12,6 +12,8 @@ export type PhotoWorkerRequest = {
   contrast: number;
   /** 실물 감열 번짐 모델. null이면 번짐 없는 일반 디더링 */
   bleed: BleedModel | null;
+  /** 돌려서 인쇄하는 가로 배치. 번짐 디더링을 인쇄 방향(시계 방향 90°)에서 한다. */
+  printedCw: boolean;
   method: DitherMethod;
   /** 네 컷의 RGBA 버퍼(길이 = width × height × 4). 전송으로 넘긴다. */
   photos: ArrayBuffer[];

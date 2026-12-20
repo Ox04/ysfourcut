@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ditherFloydSteinberg } from './dither';
-import { MEASURED_BLEED, ditherWithBleed, simulateBleed } from './bleed';
+import { MEASURED_BLEED, ditherWithBleed, ditherWithBleedRotatedCw, simulateBleed } from './bleed';
 
 const MODEL = MEASURED_BLEED;
 const mean = (values: Float32Array) => values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -37,5 +37,21 @@ describe('ditherWithBleed', () => {
   it('keeps pure white and pure black', () => {
     expect(Array.from(ditherWithBleed(new Uint8Array(16).fill(255), 4, 4, MODEL)).every((v) => v === 0)).toBe(true);
     expect(Array.from(ditherWithBleed(new Uint8Array(16).fill(0), 4, 4, MODEL)).every((v) => v === 1)).toBe(true);
+  });
+});
+
+describe('ditherWithBleedRotatedCw', () => {
+  it('equals dithering in the printed (clockwise) orientation', () => {
+    const width = 12;
+    const height = 7;
+    const gray = new Uint8Array(width * height).map((_, i) => (i * 37) % 256);
+    const cw = (src: Uint8Array, w: number, h: number) => {
+      const out = new Uint8Array(w * h);
+      for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) out[x * h + (h - 1 - y)] = src[y * w + x];
+      return out;
+    };
+    const viewer = ditherWithBleedRotatedCw(gray, width, height, MEASURED_BLEED);
+    const printed = ditherWithBleed(cw(gray, width, height), height, width, MEASURED_BLEED);
+    expect(Array.from(cw(viewer, width, height))).toEqual(Array.from(printed));
   });
 });

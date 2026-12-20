@@ -81,6 +81,7 @@ export class PhotoWorkerClient {
     brightness: number;
     contrast: number;
     bleed: BleedModel | null;
+    printedCw: boolean;
     method: DitherMethod;
     photos: Uint8ClampedArray[];
   }): Promise<Uint8Array[]> {
@@ -105,6 +106,7 @@ export class PhotoWorkerClient {
       brightness: request.brightness,
       contrast: request.contrast,
       bleed: request.bleed,
+      printedCw: request.printedCw,
       method: request.method,
       photos,
     };

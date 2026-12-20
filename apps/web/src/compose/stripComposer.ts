@@ -138,6 +138,7 @@ export async function composeStrip(
     brightness: request.brightness,
     contrast: request.contrast,
     bleed: request.bleed,
+    printedCw: landscape,
     method: request.dither,
     photos,
   });
