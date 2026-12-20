@@ -838,7 +838,7 @@ public class MainActivity extends Activity {
 
         TextView again = text("다시 찍기", 17, 0xFF0A84FF, Ui.medium);
         again.setGravity(Gravity.CENTER);
-        again.setVisibility(View.GONE);
+        again.setVisibility(View.INVISIBLE); // 자리는 늘 잡아 두어 결과 화면이 밀리지 않게
 
         Runnable reset = () -> {
             step[0] = 0;
@@ -850,7 +850,7 @@ public class MainActivity extends Activity {
             result.setVisibility(View.GONE);
             live.setVisibility(View.VISIBLE);
             live.setAlpha(1f);
-            again.setVisibility(View.GONE);
+            again.setVisibility(View.INVISIBLE);
             hint.setTextColor(0xB3FFFFFF);
             hint.setText("준비되면 아래 버튼을 눌러 주세요");
             setButton(btn[0], "촬영 시작", Ios.RED, 1f);
@@ -935,13 +935,21 @@ public class MainActivity extends Activity {
 
     /** 결과 영수증이 프린터에서 나오듯 위에서 내려온다. 카메라 화면은 흐려지며 사라진다. */
     private void showResult(View live, ImageView result, Bitmap paper) {
+        // 무대 높이에 맞춘 실제 비율 크기(영수증은 576dot 폭에 길이가 4배 넘게 길다)
+        View stage = (View) result.getParent();
+        int h = stage.getHeight() - dp(24);
+        int w = Math.min(stage.getWidth(), Math.round(h * (float) paper.getWidth() / paper.getHeight()));
+        ViewGroup.LayoutParams lp = result.getLayoutParams();
+        lp.width = w;
+        lp.height = Math.round(w * (float) paper.getHeight() / paper.getWidth());
+        result.setLayoutParams(lp);
         result.setImageBitmap(paper);
         result.setVisibility(View.VISIBLE);
         live.animate().alpha(0f).setDuration(220).withEndAction(() -> live.setVisibility(View.GONE)).start();
         result.post(() -> {
-            float h = result.getHeight();
+            float rh = result.getHeight();
             new Spring(1f, 160f, 0.86f, v -> {
-                result.setTranslationY(-v * h * 0.6f);
+                result.setTranslationY(-v * rh * 0.6f);
                 result.setAlpha(Ui.clamp(1f - v * 1.4f, 0, 1));
             }).animateTo(0f);
         });
@@ -1107,13 +1115,13 @@ public class MainActivity extends Activity {
     private void loadDeviceSettings() {
         android.content.SharedPreferences p = prefs();
         Cam.cameraId = p.getString("cameraId", null);
-        Cam.extraRotation = p.getInt("rotation", 0);
+        Cam.rotation = p.getInt("rotation", 0);
         Cam.mirror = p.getBoolean("mirror", true);
         Strip.bleedStrength = p.getFloat("bleed", 1f);
     }
 
     private void saveDeviceSettings() {
-        prefs().edit().putString("cameraId", Cam.cameraId).putInt("rotation", Cam.extraRotation)
+        prefs().edit().putString("cameraId", Cam.cameraId).putInt("rotation", Cam.rotation)
                 .putBoolean("mirror", Cam.mirror).putFloat("bleed", Strip.bleedStrength).apply();
     }
 
@@ -1142,11 +1150,11 @@ public class MainActivity extends Activity {
         });
         g.addView(r1);
         g.addView(separator(dp(60)));
-        TextView rotV = text(Cam.extraRotation + "°", 17, Ios.GRAY, Ui.regular);
-        LinearLayout r2 = listRow(settingsIcon(Ui.G_CAMERA, Ios.ORANGE), "미리보기 회전", rotV);
+        TextView rotV = text(Cam.rotation + "°", 17, Ios.GRAY, Ui.regular);
+        LinearLayout r2 = listRow(settingsIcon(Ui.G_CAMERA, Ios.ORANGE), "카메라 회전", rotV);
         rowPressable(r2, () -> {
-            Cam.extraRotation = (Cam.extraRotation + 90) % 360;
-            rotV.setText(Cam.extraRotation + "°");
+            Cam.rotation = (Cam.rotation + 90) % 360;
+            rotV.setText(Cam.rotation + "°");
             saveDeviceSettings();
         });
         g.addView(r2);

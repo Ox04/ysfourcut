@@ -21,12 +21,13 @@ import java.util.Collections;
 
 /**
  * 기기 카메라 미리보기. 찍을 때는 화면에 보이는 그대로(회전·좌우반전·가운데 자르기 적용) 가져온다.
- * GSI가 카메라 방향을 틀리게 알려 줄 수 있어 회전·반전·카메라 번호는 관리자 화면에서 맞춘다.
+ * 토스 프론트 GSI는 센서 방향을 270°로 알려 주지만 실제 버퍼는 이미 바로 서 있다(2026-12-20 기기 확인).
+ * 그래서 센서 값을 쓰지 않고, 회전·반전·카메라 번호를 관리자 화면에서 맞춘다.
  */
 final class Cam implements TextureView.SurfaceTextureListener {
 
     static String cameraId = null;  // null = 첫 번째 카메라
-    static int extraRotation = 0;   // 센서 방향에 더하는 회전(0/90/180/270)
+    static int rotation = 0;        // 버퍼를 시계 방향으로 돌릴 각도(0/90/180/270)
     static boolean mirror = true;   // 거울처럼 보이게
 
     interface OnError {
@@ -49,9 +50,20 @@ final class Cam implements TextureView.SurfaceTextureListener {
         view.setSurfaceTextureListener(this);
     }
 
-    /** 지금 화면에 보이는 미리보기 한 장. 사진은 메모리에만 둔다. */
+    /**
+     * 지금 미리보기와 같은 한 장(회전·반전 적용, 가운데 자르기는 합성에서). 사진은 메모리에만 둔다.
+     * TextureView.getBitmap()은 setTransform을 반영하지 않으므로 버퍼 비율로 받아 직접 돌린다.
+     */
     Bitmap grab() {
-        return view.getBitmap();
+        if (size == null) return null;
+        Bitmap raw = view.getBitmap(size.getWidth(), size.getHeight());
+        if (raw == null) return null;
+        Matrix m = new Matrix();
+        m.postRotate(rotation);
+        if (mirror) m.postScale(-1, 1);
+        Bitmap out = Bitmap.createBitmap(raw, 0, 0, raw.getWidth(), raw.getHeight(), m, true);
+        if (out != raw) raw.recycle();
+        return out;
     }
 
     void stop() {
@@ -76,8 +88,6 @@ final class Cam implements TextureView.SurfaceTextureListener {
             CameraCharacteristics ch = cm.getCameraCharacteristics(id);
             StreamConfigurationMap map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             size = pick(map.getOutputSizes(SurfaceTexture.class));
-            Integer sensor = ch.get(CameraCharacteristics.SENSOR_ORIENTATION);
-            int rotation = ((sensor == null ? 0 : sensor) + extraRotation) % 360;
             view.post(() -> transform(rotation));
             tex.setDefaultBufferSize(size.getWidth(), size.getHeight());
             Surface surface = new Surface(tex);
