@@ -1,0 +1,301 @@
+/* YS Fourcut 디자인 시스템 v2 (개편안 데모 전용 진입 CSS).
+   방향: Carbon/Amplify류 — 모서리 0, 그림자 대신 1px 경계선, 모노크롬 + 셔터 레드.
+   운영 화면(07/12번 산출물)과 공존하기 위해 preflight는 넣지 않고(.ds-root에 최소 리셋만),
+   실제 웹사이트 적용 단계에서 preflight 전환 + 구 tokens.css 제거를 함께 한다.
+
+   토큰 계층:
+   1) 원시 팔레트  --ds-gray-*, --ds-red-*  — 값의 원천, 테마와 무관
+   2) 시맨틱      --ds-bg, --ds-text …     — [data-ds-theme]별로 재정의, 컴포넌트는 이것만 참조
+   3) Tailwind    @theme inline --color-* → 시맨틱 var 매핑 — 유틸리티(bg-layer 등) 생성
+   색·폰트를 바꿀 때는 2)의 시맨틱 값 또는 @theme의 --font-* 한 곳만 바꾸면 전체에 적용된다.
+
+   cascade layer를 쓰지 않는다: 구 base.css가 무계층이라 layer 안의 유틸리티를 이겨버린다.
+   데모 CSS도 무계층 + 아래 리셋은 :where()(특이도 0)로 두어 유틸리티가 항상 이긴다. */
+@import 'tailwindcss/theme.css';
+@import 'tailwindcss/utilities.css';
+
+/* 화면 UI 폰트. 인쇄 원본 폰트(print-font.css)와 별개다. 라이선스: assets/fonts/README.md */
+@font-face {
+  font-family: 'Wanted Sans Variable';
+  src: url('../assets/fonts/WantedSansVariable.woff2') format('woff2-variations');
+  font-weight: 100 1000;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* inline 필수: --color-* 가 --ds-* 를 참조하므로, 유틸리티에 var(--ds-*)를 직접 심어
+   .ds-root/[data-ds-theme]의 요소별 재정의가 살아나게 한다(:root에서 선평가되면 무효). */
+@theme inline {
+  /* Tailwind 기본 팔레트·라운드·그림자를 비워 시스템 밖 값 사용을 차단한다. */
+  --color-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+
+  --font-sans:
+    'Wanted Sans Variable', 'Pretendard Variable', Pretendard, 'Noto Sans KR', 'Malgun Gothic',
+    'Apple SD Gothic Neo', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+
+  /* 타입 스케일 — 4px 그리드 정렬. 키오스크 기본 본문은 body-lg(18px) 유지 */
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1.35;
+  --text-label: 0.875rem;
+  --text-label--line-height: 1.4;
+  --text-body: 1rem;
+  --text-body--line-height: 1.5;
+  --text-body-lg: 1.125rem;
+  --text-body-lg--line-height: 1.5;
+  --text-heading: 1.25rem;
+  --text-heading--line-height: 1.4;
+  --text-title: 1.75rem;
+  --text-title--line-height: 1.25;
+  --text-title--letter-spacing: -0.01em;
+  --text-display: 2.625rem;
+  --text-display--line-height: 1.15;
+  --text-display--letter-spacing: -0.015em;
+
+  /* 시맨틱 색 → 유틸리티. 값은 아래 테마 블록의 --ds-* 가 결정한다. */
+  --color-bg: var(--ds-bg);
+  --color-layer: var(--ds-layer);
+  --color-sunken: var(--ds-sunken);
+  --color-field: var(--ds-field);
+  --color-text: var(--ds-text);
+  --color-soft: var(--ds-soft);
+  --color-disabled: var(--ds-disabled);
+  --color-line: var(--ds-line);
+  --color-line-strong: var(--ds-line-strong);
+  --color-ink: var(--ds-ink);
+  --color-ink-hover: var(--ds-ink-hover);
+  --color-on-ink: var(--ds-on-ink);
+  --color-accent: var(--ds-accent);
+  --color-accent-hover: var(--ds-accent-hover);
+  --color-accent-tint: var(--ds-accent-tint);
+  --color-on-accent: var(--ds-on-accent);
+  --color-ok: var(--ds-ok);
+  --color-warn: var(--ds-warn);
+  --color-danger: var(--ds-danger);
+  --color-danger-tint: var(--ds-danger-tint);
+  --color-focus: var(--ds-focus);
+  --color-viewer: var(--ds-viewer);
+  --color-viewer-deep: var(--ds-viewer-deep);
+}
+
+/* ── 원시 팔레트 + 시맨틱 값 (쿨 그레이 — 2026-09-07 확정 단일 테마) ──
+   큐레이션 기준: 중립은 stone 계열(살짝 웜한 그레이) 한 램프로 통일해 영수증 종이·
+   버밀리언과 온도를 맞추고, 상태색(ok/warn/danger)은 같은 명도 스텝에서 뽑아
+   채도·무게를 일치시킨다. 임의 값 조합 금지 — 새 색은 반드시 램프에서 고른다.
+   실제 화면(booth.css)이 쓰는 styles/tokens.css는 이 값의 사본 — 함께 바꾼다. */
+.ds-root {
+  /* stone 중립 램프 (웜 그레이) */
+  --ds-gray-0: #ffffff;
+  --ds-gray-10: #fafaf9;
+  --ds-gray-20: #f5f5f4;
+  --ds-gray-30: #e7e5e4;
+  --ds-gray-40: #d6d3d1;
+  --ds-gray-50: #a8a29e;
+  --ds-gray-60: #78716c;
+  --ds-gray-70: #57534e;
+  --ds-gray-80: #44403c;
+  --ds-gray-90: #292524;
+  --ds-gray-100: #1c1917;
+
+  /* 셔터 버밀리언 — 브랜드 포인트 색 하나 */
+  --ds-red-60: #c73e1d; /* 흰 글자 대비 ≈ 5.1:1 */
+  --ds-red-70: #a33217;
+  --ds-red-30: #ff7e5e; /* 다크 테마용, #1c1917 글자 대비 ≈ 6.8:1 */
+  --ds-red-40: #e8663f;
+
+  --ds-bg: var(--ds-gray-10);
+  --ds-layer: var(--ds-gray-0); /* 패널이 배경보다 밝다 — 경계선과 함께 면을 구분 */
+  --ds-sunken: var(--ds-gray-30);
+  --ds-field: var(--ds-gray-0);
+  --ds-text: var(--ds-gray-100);
+  --ds-soft: var(--ds-gray-70);
+  --ds-disabled: var(--ds-gray-50);
+  --ds-line: var(--ds-gray-30);
+  --ds-line-strong: var(--ds-gray-50);
+  --ds-ink: var(--ds-gray-100);
+  --ds-ink-hover: var(--ds-gray-80);
+  --ds-on-ink: var(--ds-gray-0);
+  --ds-accent: var(--ds-red-60);
+  --ds-accent-hover: var(--ds-red-70);
+  --ds-accent-tint: #fbeae5;
+  --ds-on-accent: #ffffff;
+  --ds-ok: #047857; /* emerald-700, 흰 배경 대비 ≈ 5.2:1 */
+  --ds-warn: #92400e; /* amber-800, ≈ 7.0:1 */
+  --ds-danger: #b91c1c; /* red-700, ≈ 5.9:1 */
+  --ds-danger-tint: #fee2e2;
+  --ds-focus: var(--ds-gray-100);
+  --ds-viewer: var(--ds-gray-70);
+  --ds-viewer-deep: var(--ds-gray-80);
+}
+
+/* ── 데모 공존용 최소 리셋 ─────────────────────────────────────
+   :where()로 특이도 0을 유지해 유틸리티·구 base.css 어느 쪽도 방해하지 않는다.
+   실제 적용 단계에서 tailwindcss/preflight.css로 교체하고 이 블록을 지운다. */
+:where(.ds-root),
+:where(.ds-root *, .ds-root *::before, .ds-root *::after) {
+  box-sizing: border-box;
+}
+
+:where(.ds-root) {
+  margin: 0;
+  word-break: keep-all;
+  -webkit-font-smoothing: antialiased;
+}
+
+:where(.ds-root) :where(h1, h2, h3, h4, p, ul, ol, figure) {
+  margin: 0;
+  padding: 0;
+}
+
+:where(.ds-root) :where(button, input, select) {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+:where(.ds-root) :where(button:not(:disabled), select:not(:disabled)) {
+  cursor: pointer;
+}
+
+/* ── 드롭다운·다이얼로그 진입 동작 ─────────────────────────────
+   열릴 때만 부드럽게 내려오고 닫힘은 즉시. reduced-motion에서는 위 규칙이 끈다. */
+@keyframes ds-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ds-drop {
+  animation: ds-drop 140ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+/* 듀얼 키캡: 기본 글자 중앙 + Shift 기호는 오른쪽 위에 연하게 상주.
+   Shift가 켜지면 둘이 자리를 바꾼다 — 원래 글자는 모서리로 축소·연해질 뿐 사라지지 않는다.
+   상태 기반 transition이라 reduced-motion에서 꺼져도 최종 상태는 그대로다. */
+.ds-key {
+  position: relative;
+}
+
+.ds-key__main,
+.ds-key__sub {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    transform 140ms cubic-bezier(0.2, 0.8, 0.3, 1),
+    opacity 140ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+.ds-key__sub,
+.ds-key[data-shifted] .ds-key__main {
+  transform: translate(26%, -24%) scale(0.55);
+  opacity: 0.4;
+}
+
+.ds-key[data-shifted] .ds-key__sub,
+.ds-key__main {
+  transform: none;
+  opacity: 1;
+}
+
+/* 키캡 글자 전환 (Shift/Caps로 표시가 바뀔 때 remount되어 실행) */
+@keyframes ds-keycap {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ds-keycap {
+  display: inline-block;
+  animation: ds-keycap 120ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+/* ── 터치용 슬라이더 (SliderField) ─────────────────────────────
+   네이티브 썸(≈16px)은 손가락에 작다. 트랙 4px + 각진 28px 썸, 히트 영역 48px.
+   채움 비율은 컴포넌트가 --fill(%)로 넘긴다. Chromium이 실사용 대상, -moz-는 개발용. */
+.ds-range {
+  appearance: none;
+  width: 100%;
+  height: 48px;
+  background: transparent;
+}
+
+.ds-range::-webkit-slider-runnable-track {
+  height: 4px;
+  background: linear-gradient(
+    to right,
+    var(--ds-ink) var(--fill, 50%),
+    var(--ds-sunken) var(--fill, 50%)
+  );
+}
+
+.ds-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  margin-top: -12px; /* (28 - 트랙 4) / 2 */
+  background: var(--ds-layer);
+  border: 2px solid var(--ds-ink);
+}
+
+.ds-range:disabled::-webkit-slider-runnable-track {
+  background: var(--ds-sunken);
+}
+
+.ds-range:disabled::-webkit-slider-thumb {
+  border-color: var(--ds-disabled);
+}
+
+.ds-range::-moz-range-track {
+  height: 4px;
+  background: var(--ds-sunken);
+}
+
+.ds-range::-moz-range-progress {
+  height: 4px;
+  background: var(--ds-ink);
+}
+
+.ds-range::-moz-range-thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 0;
+  background: var(--ds-layer);
+  border: 2px solid var(--ds-ink);
+}
+
+.ds-range:disabled::-moz-range-thumb {
+  border-color: var(--ds-disabled);
+}
+
+/* 구 base.css의 둥근 focus-ring(box-shadow)을 무효화하고 각진 outline으로 교체.
+   특이도(0,2,0)로 구 규칙(:focus-visible, 0,1,0)을 이긴다. */
+.ds-root :focus-visible {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.ds-root *, .ds-root *::before, .ds-root *::after) {
+    transition: none !important;
+    animation: none !important;
+  }
+}
