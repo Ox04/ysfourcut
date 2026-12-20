@@ -1,0 +1,25 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.example.booth'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.example.booth'
+        minSdk 21
+        targetSdk 30
+        versionCode 1
+        versionName '0.1'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    // 카드리더(NFC)를 붙일 때 추가: implementation 'com.sunmi:PayLib-release:2.0.45'
+}
