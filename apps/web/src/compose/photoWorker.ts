@@ -7,6 +7,7 @@ import {
   applyBrightnessContrast,
   ditherGray,
   ditherWithBleed,
+  ditherWithBleedRotatedCw,
   rgbaToGrayscale,
 } from '@ysfourcut/imaging';
 import type { PhotoWorkerRequest, PhotoWorkerResponse } from './photoWorkerProtocol';
@@ -23,7 +24,12 @@ scope.onmessage = (event: MessageEvent<PhotoWorkerRequest>) => {
       const adjusted = applyBrightnessContrast(gray, request.brightness, request.contrast);
       // 실물은 번짐을 아는 디더링을 쓴다(디더링 방식 선택보다 우선).
       const result = request.bleed
-        ? ditherWithBleed(adjusted, request.widthDots, request.heightDots, request.bleed)
+        ? (request.printedCw ? ditherWithBleedRotatedCw : ditherWithBleed)(
+            adjusted,
+            request.widthDots,
+            request.heightDots,
+            request.bleed,
+          )
         : ditherGray(adjusted, request.widthDots, request.heightDots, request.method);
       return result.buffer as ArrayBuffer;
     });

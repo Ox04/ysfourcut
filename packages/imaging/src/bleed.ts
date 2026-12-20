@@ -121,3 +121,26 @@ export function ditherWithBleed(gray: Uint8Array, width: number, height: number,
 
   return bits;
 }
+
+/**
+ * 돌려서 인쇄할 사진(가로 배치)용. 번짐 모델의 세로축은 종이 이송 방향이므로
+ * 시계 방향 90°로 돌린 인쇄 방향에서 디더링한 뒤 원래(보는) 방향으로 되돌린다.
+ * 결과를 rotatePageCw로 돌리면 인쇄 방향에서 디더링한 것과 같다.
+ */
+export function ditherWithBleedRotatedCw(
+  gray: Uint8Array,
+  width: number,
+  height: number,
+  model: BleedModel,
+): Uint8Array {
+  const printed = new Uint8Array(width * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) printed[x * height + (height - 1 - y)] = gray[y * width + x];
+  }
+  const bits = ditherWithBleed(printed, height, width, model);
+  const out = new Uint8Array(width * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) out[y * width + x] = bits[x * height + (height - 1 - y)];
+  }
+  return out;
+}
