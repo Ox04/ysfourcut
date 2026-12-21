@@ -102,12 +102,30 @@ public class MainActivity extends Activity {
 
     private Sheet sheet; // 지금 열린 시트
 
+    private void enableAdbWifi() {
+        // 권한(WRITE_SECURE_SETTINGS, build.sh install이 pm grant)이 없으면 아무것도 안 한다.
+        try { android.provider.Settings.Global.putInt(getContentResolver(), "adb_wifi_enabled", 1); }
+        catch (SecurityException ignored) { }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         Ui.loadFonts(this);
         loadDeviceSettings();
+        // 홈 앱이라 부팅마다 열린다. 안드로이드가 재부팅 때 끄는 무선 디버깅을 다시 켜서
+        // 페어링된 PC adb가 mDNS로 자동 재접속하게 한다. Wi-Fi가 붙기 전에 켜면 안드로이드가
+        // 도로 끄므로 Wi-Fi가 붙을 때마다 다시 켠다.
+        enableAdbWifi();
+        getSystemService(android.net.ConnectivityManager.class).registerNetworkCallback(
+            new android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build(),
+            new android.net.ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(android.net.Network n) {
+                    enableAdbWifi();
+                    new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(MainActivity.this::enableAdbWifi, 5000);
+                }
+            });
         if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{android.Manifest.permission.CAMERA}, 1);
         }

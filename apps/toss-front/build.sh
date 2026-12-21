@@ -17,6 +17,7 @@ APK="$OUT/app/build/outputs/apk/debug/app-debug.apk"
 ls -la "$APK"
 if [ "${1:-}" = install ]; then
   "$ADB" install -r "$(wslpath -w "$APK")"
+  "$ADB" shell pm grant com.example.booth android.permission.WRITE_SECURE_SETTINGS
   "$ADB" reverse tcp:4317 tcp:4317
   "$ADB" shell am start -n com.example.booth/.MainActivity
 fi
