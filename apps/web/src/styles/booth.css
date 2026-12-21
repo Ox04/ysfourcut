@@ -1172,3 +1172,38 @@
   max-width: 46ch;
   margin: 0 auto;
 }
+
+/* 93번: 노트북 관리자 화면(#admin). 기존 패널·버튼 토큰을 그대로 쓴다. */
+.admin {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--sp-6, 24px);
+  display: grid;
+  gap: var(--sp-5, 20px);
+}
+.admin__header { display: flex; justify-content: space-between; align-items: center; }
+.admin__title { margin: 0; font-size: 1.6rem; }
+.admin__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: var(--sp-5, 20px); }
+.admin__error { color: var(--danger, #b42318); font-weight: 600; }
+.admin__facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
+.admin__facts dt { font-weight: 700; }
+.admin__facts dd { margin: 0; }
+.admin__switch { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 1.1rem; }
+.admin__switch input { width: 22px; height: 22px; }
+.admin__hint { color: var(--ink-soft); margin: 8px 0; }
+.admin__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.admin__prompts { display: grid; gap: 12px; }
+.admin__prompts label { display: grid; gap: 4px; font-weight: 700; }
+.admin__prompts input, .admin__prompts textarea { font: inherit; font-weight: 400; padding: 8px; width: 100%; box-sizing: border-box; }
+.admin__link { justify-self: start; background: none; border: none; padding: 0; color: var(--ink-soft); text-decoration: underline; cursor: pointer; }
+.admin__style-list { margin: 8px 0 12px; padding-left: 20px; }
+.admin__table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.admin__table td { padding: 4px 8px; border-bottom: 1px solid var(--paper-sunken); vertical-align: top; }
+.admin__bad { color: var(--danger, #b42318); }
+.lab__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-top: 12px; }
+.lab__card { margin: 0; display: grid; gap: 6px; }
+.lab__card img, .lab__empty { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--paper-sunken); }
+.lab__empty { display: grid; place-items: center; text-align: center; padding: 8px; box-sizing: border-box; color: var(--ink-soft); }
+.lab__card figcaption { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 700; }
+.lab__print { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
+.lab__print-preview img { width: 100%; image-rendering: pixelated; border: 1px solid var(--paper-sunken); }

@@ -15,6 +15,10 @@ import {
   type UpdatePrinterProfileRequest,
   type VirtualFaultRequest,
   type VirtualFaultResponse,
+  type AdminStatusResponse,
+  type AdminStylizeUpdate,
+  type StylizeInfoResponse,
+  type StylizeResponse,
 } from './contract';
 
 /** 호스트가 구조화된 오류를 돌려준 경우. 네트워크 실패와 구분한다. */
@@ -104,6 +108,24 @@ export const api = {
     request<VirtualFaultResponse>('/api/virtual-printer/fault', {
       method: 'PUT',
       body: JSON.stringify(body),
+    }),
+
+  stylizeInfo: () => request<StylizeInfoResponse>('/api/stylize'),
+
+  /** 사진 한 장(JPEG base64)을 그림체로 바꾼다. 호스트가 OpenAI로 보낸다. */
+  stylize: (styleId: string, imageBase64: string, signal?: AbortSignal) =>
+    request<StylizeResponse>('/api/stylize', {
+      method: 'POST',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, styleId, imageBase64 }),
+      signal,
+    }),
+
+  adminStatus: () => request<AdminStatusResponse>('/api/admin/status'),
+
+  saveAdminStylize: (body: Omit<AdminStylizeUpdate, 'schemaVersion'>) =>
+    request<AdminStatusResponse>('/api/admin/stylize', {
+      method: 'PUT',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, ...body }),
     }),
 
   clearSessionArtifacts: () =>

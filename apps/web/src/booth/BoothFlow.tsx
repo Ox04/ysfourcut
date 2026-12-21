@@ -7,6 +7,8 @@ import { useCamera } from '../camera/useCamera';
 import { useCaptureSession } from '../camera/useCaptureSession';
 import { toPrintJobBitmap } from '../compose/printJobBitmap';
 import { useStripComposition } from '../compose/useStripComposition';
+import { useStylizedPhotos } from '../compose/useStylizedPhotos';
+import type { StylizeInfoResponse } from '../api/contract';
 import { usePrintJob } from '../print/usePrintJob';
 import { decideCleanup } from '../print/sessionCleanup';
 import { Button } from '../ui/Button';
@@ -98,10 +100,25 @@ export function BoothFlow({
         : 'start';
 
   const photoUrls = useMemo(() => capture.slots.map((slot) => slot.imageUrl), [capture.slots]);
+  const shotUrls = useMemo(
+    () => (isComplete ? (demoShot ? photoUrls.slice(0, 1) : photoUrls) : []),
+    [isComplete, demoShot, photoUrls],
+  );
+
+  // 93번: AI 그림체. 관리자가 켜 두었을 때만 고를 수 있다. null이면 사진 그대로.
+  const [artInfo, setArtInfo] = useState<StylizeInfoResponse | null>(null);
+  const [artStyle, setArtStyle] = useState<string | null>(null);
+  const [artRetry, setArtRetry] = useState(0);
+  useEffect(() => {
+    if (step !== 'edit') return;
+    void api.stylizeInfo().then(setArtInfo, () => setArtInfo(null));
+  }, [step, deviceRevision]);
+  const activeArt = artInfo?.ready ? artStyle : null;
+  const art = useStylizedPhotos(shotUrls, activeArt, artRetry);
 
   // 프로필이 바뀌면 원본에서 다시 합성한다(합성 결과를 늘리거나 줄이지 않는다).
   const strip = useStripComposition({
-    photoUrls: isComplete ? (demoShot ? photoUrls.slice(0, 1) : photoUrls) : [],
+    photoUrls: activeArt ? (art.status === 'done' ? art.urls : []) : shotUrls,
     frame: settings.frame,
     orientation,
     brightness: settings.brightness,
@@ -222,6 +239,7 @@ export function BoothFlow({
     capture.cancel();
     print.reset();
     setSettings(DEFAULT_SETTINGS);
+    setArtStyle(null);
 
     // ② 서버 결과를 정리한다.
     let cleared: { clearedJobs: number; remainingJobs: number } | null = null;
@@ -273,7 +291,11 @@ export function BoothFlow({
 
   useIdleTimeout(idleArmed, idleTimeoutMs, () => void endSession());
 
-  const previewMessage = strip.error
+  const previewMessage = activeArt && art.status === 'working'
+    ? 'AI가 그림으로 바꾸는 중이에요. 30초쯤 걸려요…'
+    : activeArt && art.status === 'error'
+      ? (art.message ?? '그림으로 바꾸지 못했어요.')
+      : strip.error
     ? strip.error.message
     : printer.isLoading
       ? '프린터 설정을 읽는 중이에요.'
@@ -431,6 +453,18 @@ export function BoothFlow({
           physical={printer.paper?.printerMode === 'physical'}
           dotsPerMm={printer.paper?.dotsPerMmX ?? null}
           onChange={setSettings}
+          art={
+            artInfo?.ready
+              ? {
+                  styles: artInfo.styles,
+                  value: artStyle,
+                  working: art.status === 'working',
+                  failed: art.status === 'error',
+                  onChange: setArtStyle,
+                  onRetry: () => setArtRetry((value) => value + 1),
+                }
+              : null
+          }
           onRetakeCut={capture.retakeCut}
           onRetakeAll={() => {
             setDemoShot(false);

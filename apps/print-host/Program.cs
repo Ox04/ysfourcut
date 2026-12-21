@@ -12,6 +12,7 @@ using YsFourcut.Host.Printing.Virtual;
 using YsFourcut.Host.Profiles;
 using YsFourcut.Host.Rendering;
 using YsFourcut.Host.Security;
+using YsFourcut.Host.Stylize;
 using YsFourcut.Host.Worker;
 
 const string ListenUrl = "http://127.0.0.1:4317";
@@ -109,6 +110,13 @@ builder.Services.AddSingleton(sp =>
         sp.GetRequiredService<ILogger<PrinterProfileStore>>());
 });
 
+// 93번: AI 그림체 변환. 관리자가 켜야 동작하고, 키는 환경변수 OPENAI_API_KEY에서만 읽는다.
+builder.Services.AddSingleton(sp => new StylizeService(
+    AppDirectories.ResolveConfigDirectory(sp.GetRequiredService<IConfiguration>()),
+    string.Equals(builder.Configuration["StylizeProvider"], "fake", StringComparison.OrdinalIgnoreCase),
+    new HttpClient { Timeout = TimeSpan.FromSeconds(180) },
+    sp.GetRequiredService<ILogger<StylizeService>>()));
+
 var app = builder.Build();
 
 app.UseMiddleware<ErrorHandlingMiddleware>();
@@ -137,6 +145,7 @@ app.MapHealthEndpoints();
 app.MapBootstrapEndpoints();
 app.MapPrinterEndpoints();
 app.MapPrintJobEndpoints();
+app.MapStylizeEndpoints();
 
 app.Logger.LogInformation(
     "printerMode={PrinterMode}, 프로필 설정 파일={SettingsPath}",

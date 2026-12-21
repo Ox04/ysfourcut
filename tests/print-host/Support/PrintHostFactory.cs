@@ -37,6 +37,9 @@ public sealed class PrintHostFactory : WebApplicationFactory<Program>
 
     public FakeTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 8, 31, 12, 0, 0, TimeSpan.Zero));
 
+    /// <summary>"fake"면 AI 변환이 외부 호출 없이 입력을 그대로 돌려준다.</summary>
+    public string? StylizeProvider { get; init; }
+
     public CapturedLogs Logs { get; } = new();
 
     /// <summary>로그 수준 필터를 모두 걷어내고 프레임워크 로그까지 받는다(로그 유출 검사용).</summary>
@@ -59,6 +62,7 @@ public sealed class PrintHostFactory : WebApplicationFactory<Program>
         builder.UseEnvironment("Development");
         builder.UseSetting("Storage:ConfigDirectory", ConfigDirectory);
         builder.UseSetting("Storage:StateDirectory", StateDirectory);
+        if (StylizeProvider is not null) builder.UseSetting("StylizeProvider", StylizeProvider);
 
         builder.ConfigureLogging(logging =>
         {

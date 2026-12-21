@@ -1,0 +1,157 @@
+using YsFourcut.Host.Contracts;
+using YsFourcut.Host.Jobs;
+using YsFourcut.Host.Platform;
+using YsFourcut.Host.Printing;
+using YsFourcut.Host.Profiles;
+using YsFourcut.Host.Security;
+
+namespace YsFourcut.Host.Stylize;
+
+public sealed record StyleView(string Id, string Name, string Summary);
+
+public sealed record StylizeInfoResponse(int SchemaVersion, bool Enabled, bool Ready, IReadOnlyList<StyleView> Styles);
+
+public sealed record StylizeRequest(int SchemaVersion, string? StyleId, string? ImageBase64);
+
+public sealed record StylizeResponse(int SchemaVersion, string StyleId, string MimeType, string ImageBase64);
+
+public sealed record AdminStyleView(string Id, string Name, string Summary, string Prompt, string DefaultPrompt);
+
+public sealed record AdminJobView(string ClientJobId, string State, DateTimeOffset CreatedAt, string? FailureCode, string? FailureMessage);
+
+public sealed record AdminStatusResponse(
+    int SchemaVersion,
+    string PrinterMode,
+    string ProfileName,
+    string HostInstanceId,
+    string Provider,
+    bool KeyPresent,
+    bool Enabled,
+    string Model,
+    string Quality,
+    IReadOnlyList<string> Qualities,
+    string BasePrompt,
+    string DefaultBasePrompt,
+    IReadOnlyList<AdminStyleView> Styles,
+    IReadOnlyList<StylizeEvent> Events,
+    IReadOnlyList<AdminJobView> Jobs);
+
+/// <summary>바꿀 값만 보낸다. 프롬프트에 null이나 빈 문자열을 보내면 기본값으로 되돌린다.</summary>
+public sealed record AdminStylizeUpdate(
+    int SchemaVersion,
+    bool? Enabled,
+    string? Model,
+    string? Quality,
+    string? BasePrompt,
+    IReadOnlyDictionary<string, string?>? StylePrompts);
+
+public static class StylizeEndpoints
+{
+    // 1MB 요청 상한 안에서 base64 사진 한 장(약 700KB)까지 받는다.
+    private const int MaxPhotoBytes = 700 * 1024;
+
+    public static void MapStylizeEndpoints(this IEndpointRouteBuilder app)
+    {
+        // 손님 화면(웹 부스·토스 프론트)이 고를 수 있는 그림체 목록과 켜짐 여부.
+        app.MapGet("/api/stylize", (StylizeService service) => Results.Ok(new StylizeInfoResponse(
+            ApiSchema.Version,
+            service.Settings.Enabled,
+            service.Settings.Enabled && service.KeyPresent,
+            [.. StylizeService.Presets.Select(p => new StyleView(p.Id, p.Name, p.Summary))]))).RequireLocalSession();
+
+        app.MapPost("/api/stylize", async (StylizeRequest? request, StylizeService service, CancellationToken ct) =>
+        {
+            if (request is null || request.SchemaVersion != ApiSchema.Version)
+            {
+                return ApiResults.Error(400, ErrorCodes.SchemaVersionUnsupported, $"지원하는 schemaVersion은 {ApiSchema.Version}입니다.");
+            }
+
+            byte[] photo;
+            try
+            {
+                photo = Convert.FromBase64String(request.ImageBase64 ?? string.Empty);
+            }
+            catch (FormatException)
+            {
+                photo = [];
+            }
+
+            if (photo.Length == 0 || photo.Length > MaxPhotoBytes || string.IsNullOrEmpty(request.StyleId))
+            {
+                return ApiResults.Error(400, ErrorCodes.ValidationFailed, "styleId와 JPEG 사진(700KB 이하)이 필요합니다.");
+            }
+
+            try
+            {
+                var (image, mime) = await service.StylizeAsync(photo, request.StyleId, ct);
+                return Results.Ok(new StylizeResponse(ApiSchema.Version, request.StyleId, mime, Convert.ToBase64String(image)));
+            }
+            catch (StylizeException ex)
+            {
+                return ApiResults.Error(ex.StatusCode, ex.Code, ex.Message);
+            }
+        }).RequireLocalSession();
+
+        app.MapGet("/api/admin/status", (
+            StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host) =>
+            Results.Ok(BuildStatus(service, jobs, profiles, host))).RequireLocalSession();
+
+        app.MapPut("/api/admin/stylize", (
+            AdminStylizeUpdate? update, StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host) =>
+        {
+            if (update is null || update.SchemaVersion != ApiSchema.Version)
+            {
+                return ApiResults.Error(400, ErrorCodes.SchemaVersionUnsupported, $"지원하는 schemaVersion은 {ApiSchema.Version}입니다.");
+            }
+
+            var current = service.Settings;
+            if (update.Quality is { } q && !StylizeService.Qualities.Contains(q))
+            {
+                return ApiResults.Error(400, ErrorCodes.ValidationFailed, "quality는 low, medium, high 중 하나입니다.");
+            }
+
+            var prompts = new Dictionary<string, string>(current.StylePrompts ?? new Dictionary<string, string>());
+            foreach (var (id, text) in update.StylePrompts ?? new Dictionary<string, string?>())
+            {
+                if (StylizeService.Presets.All(p => p.Id != id))
+                {
+                    return ApiResults.Error(400, ErrorCodes.ValidationFailed, $"알 수 없는 그림체: {id}");
+                }
+
+                if (string.IsNullOrWhiteSpace(text)) prompts.Remove(id); else prompts[id] = text.Trim();
+            }
+
+            var basePrompt = update.BasePrompt is null ? current.BasePrompt
+                : string.IsNullOrWhiteSpace(update.BasePrompt) ? null : update.BasePrompt.Trim();
+            service.Save(new StylizeSettings(
+                update.Enabled ?? current.Enabled,
+                string.IsNullOrWhiteSpace(update.Model) ? current.Model : update.Model.Trim(),
+                update.Quality ?? current.Quality,
+                basePrompt,
+                prompts));
+            return Results.Ok(BuildStatus(service, jobs, profiles, host));
+        }).RequireLocalSession();
+    }
+
+    private static AdminStatusResponse BuildStatus(
+        StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host)
+    {
+        var settings = service.Settings;
+        return new AdminStatusResponse(
+            ApiSchema.Version,
+            host.Mode.ToApiValue(),
+            profiles.Active.DisplayName,
+            host.InstanceId,
+            service.Provider,
+            service.KeyPresent,
+            settings.Enabled,
+            settings.Model,
+            settings.Quality,
+            StylizeService.Qualities,
+            service.BasePrompt,
+            StylizeService.DefaultBasePrompt,
+            [.. StylizeService.Presets.Select(p => new AdminStyleView(p.Id, p.Name, p.Summary, service.StylePrompt(p), p.DefaultPrompt))],
+            service.Events,
+            [.. jobs.Recent().Take(20).Select(j => new AdminJobView(j.ClientJobId, j.State, j.CreatedAtUtc, j.FailureCode, j.FailureMessage))]);
+    }
+}

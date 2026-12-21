@@ -2,7 +2,19 @@ import type { StripLayout } from '@ysfourcut/imaging';
 import { DITHER_LABELS_KO } from '@ysfourcut/imaging';
 import { Button } from '../ui/Button';
 import { SegmentedControl, SliderField, TicketPanel } from '../ui/parts';
+import type { StyleView } from '../api/contract';
 import { CAPTION_MAX_LENGTH, type CutSlot, type EditSettings } from './types';
+
+/** 93번: AI 그림체 선택. 관리자가 켜고 키가 있을 때만 넘어온다. */
+export type ArtChoice = {
+  styles: StyleView[];
+  /** null이면 사진 그대로 */
+  value: string | null;
+  working: boolean;
+  failed: boolean;
+  onChange: (styleId: string | null) => void;
+  onRetry: () => void;
+};
 
 const FRAME_OPTIONS = [
   { value: 'basic', label: '기본 프레임' },
@@ -37,6 +49,7 @@ export function EditScreen({
   physical = false,
   dotsPerMm = null,
   busy = false,
+  art = null,
   onChange,
   onRetakeCut,
   onRetakeAll,
@@ -60,6 +73,7 @@ export function EditScreen({
   dotsPerMm?: number | null;
   /** 전송 중에는 연타·설정 변경을 막는다 */
   busy?: boolean;
+  art?: ArtChoice | null;
   onChange: (next: EditSettings) => void;
   onRetakeCut: (index: number) => void;
   onRetakeAll: () => void;
@@ -116,6 +130,28 @@ export function EditScreen({
       </figure>
 
       <div className="edit__controls">
+        {art && (
+          <TicketPanel title="AI 그림체">
+            <SegmentedControl
+              label="그림체"
+              options={[{ value: 'photo', label: '사진 그대로' }, ...art.styles.map((s) => ({ value: s.id, label: s.name }))]}
+              value={art.value ?? 'photo'}
+              disabled={busy || art.working}
+              onChange={(value) => art.onChange(value === 'photo' ? null : value)}
+            />
+            <p className="edit__note">
+              {art.working
+                ? 'AI가 컷마다 그림으로 바꾸는 중이에요…'
+                : (art.styles.find((s) => s.id === art.value)?.summary ??
+                  '감열지는 사진보다 그림이 훨씬 또렷하게 나와요. 사진은 그림으로 바꾸려고 OpenAI로 보내져요.')}
+            </p>
+            {art.failed && (
+              <Button variant="quiet" disabled={busy} onClick={art.onRetry}>
+                다시 시도
+              </Button>
+            )}
+          </TicketPanel>
+        )}
         <TicketPanel title="꾸미기">
           <SegmentedControl
             label="프레임"
