@@ -17,7 +17,7 @@ public sealed record RemoteStateRequest(int SchemaVersion, JsonElement State);
 
 public sealed record RemoteStateResponse(bool BoothOnline, DateTimeOffset? UpdatedAt, JsonElement? State);
 
-public sealed class RemoteHub(TimeProvider clock)
+public sealed class RemoteHub(TimeProvider clock, Ops.OpsLog ops)
 {
     public static readonly string[] Commands = ["start", "demo", "print", "retake", "home", "style"];
     private const int MaxCommands = 50;
@@ -35,6 +35,8 @@ public sealed class RemoteHub(TimeProvider clock)
         lock (_gate)
         {
             var c = new RemoteCommand(++_seq, command, arg, clock.GetUtcNow());
+            var step = _state is { } s && s.TryGetProperty("step", out var st) ? st.GetString() : "?";
+            ops.Info("remote", $"리모컨 명령 {command}{(arg is null ? "" : " " + arg)} (부스 단계 {step})");
             _commands.AddLast(c);
             while (_commands.Count > MaxCommands) _commands.RemoveFirst();
             return c;
@@ -57,8 +59,13 @@ public sealed class RemoteHub(TimeProvider clock)
         if (state.ValueKind != JsonValueKind.Object || state.GetRawText().Length > MaxStateBytes) return false;
         lock (_gate)
         {
+            var now = clock.GetUtcNow();
+            if (_updatedAt is not { } before || now - before >= OnlineWindow) ops.Info("remote", "부스 화면 연결됨(리모컨 사용 가능)");
+            var oldStep = _state is { } o && o.TryGetProperty("step", out var os) ? os.GetString() : null;
+            var newStep = state.TryGetProperty("step", out var ns) ? ns.GetString() : null;
+            if (oldStep != newStep) ops.Info("booth", $"부스 단계 {oldStep ?? "-"} → {newStep}");
             _state = state.Clone();
-            _updatedAt = clock.GetUtcNow();
+            _updatedAt = now;
             return true;
         }
     }

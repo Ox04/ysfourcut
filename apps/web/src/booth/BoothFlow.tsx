@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRemoteBooth } from '../remote/useRemoteBooth';
 import { DEFAULT_DITHER_METHOD, type BleedModel, type StripOrientation } from '@ysfourcut/imaging';
-import { ApiError, api } from '../api/client';
+import { ApiError, api, opsLog } from '../api/client';
 import { describeError } from '../api/contract';
 import { CameraPreview } from '../camera/CameraPreview';
 import { useCamera } from '../camera/useCamera';
 import { useCaptureSession } from '../camera/useCaptureSession';
 import { toPrintJobBitmap } from '../compose/printJobBitmap';
 import { useStripComposition } from '../compose/useStripComposition';
-import { useStylizedPhotos } from '../compose/useStylizedPhotos';
+import { photoToJpegBase64, useStylizedPhotos } from '../compose/useStylizedPhotos';
 import type { StylizeInfoResponse } from '../api/contract';
 import { usePrintJob } from '../print/usePrintJob';
 import { decideCleanup } from '../print/sessionCleanup';
@@ -348,6 +348,44 @@ export function BoothFlow({
       physical,
     };
   }, [print.state.failure, print.state.images, print.state.isPartial, print.state.status, printPhase]);
+
+  // 95번: 손님 화면에서 난 문제를 관리자 운영 로그로(글자만). 같은 문구는 opsLog가 10초에 한 번만 보낸다.
+  const cameraError = camera.status === 'error' ? camera.error?.message : null;
+  useEffect(() => {
+    if (cameraError) opsLog('error', 'camera', `카메라 오류: ${cameraError}`);
+  }, [cameraError]);
+  useEffect(() => {
+    if (capture.captureError) opsLog('error', 'capture', `촬영 오류: ${capture.captureError}`);
+  }, [capture.captureError]);
+  const artError = activeArt && art.status === 'error' ? (art.message ?? 'AI 변환 실패') : null;
+  useEffect(() => {
+    if (artError) opsLog('warn', 'stylize', `손님 화면 AI 변환 실패(${activeArt}): ${artError}`);
+  }, [artError, activeArt]);
+  const composeError = strip.error?.message ?? null;
+  useEffect(() => {
+    if (composeError) opsLog('error', 'compose', `합성 오류: ${composeError}`);
+  }, [composeError]);
+  const printFailure = print.state.failure ? describeError(print.state.failure) : null;
+  useEffect(() => {
+    if (printFailure) opsLog('warn', 'print', `손님 화면 출력 실패 표시: ${printFailure}`);
+  }, [printFailure]);
+  const printerError = printer.error ?? null;
+  useEffect(() => {
+    if (printerError) opsLog('warn', 'printer', `프린터 설정 읽기 실패: ${printerError}`);
+  }, [printerError]);
+
+  // 95번(운영자 요청): 찍은 컷 원본을 서버 보관함에 남긴다. 같은 사진은 한 번만 보낸다.
+  const uploadedRef = useRef(new Set<string>());
+  useEffect(() => {
+    capture.slots.forEach((slot, index) => {
+      const url = slot.imageUrl;
+      if (!url || uploadedRef.current.has(url)) return;
+      uploadedRef.current.add(url);
+      photoToJpegBase64(url, 1280)
+        .then((base64) => api.uploadPhoto(`cut-${index + 1}`, base64))
+        .catch((e: unknown) => opsLog('warn', 'archive', `컷 ${index + 1} 원본을 보관함에 못 보냈어요`, String(e)));
+    });
+  }, [capture.slots]);
 
   // 94번: 리모컨(토스 프론트·PC 브라우저). 화면 버튼과 같은 조건에서만 같은 동작을 한다.
   useRemoteBooth(

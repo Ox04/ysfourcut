@@ -1,0 +1,115 @@
+using System.Net;
+using System.Text.Json;
+using YsFourcut.Host.Tests.Support;
+
+namespace YsFourcut.Host.Tests;
+
+/// <summary>95번: 관리자 작업 상세·운영 로그·관리자 다시 출력(새 작업 번호, 자동 아님).</summary>
+public sealed class OpsApiTests
+{
+    [Fact]
+    public async Task Admin_sees_job_history_logs_and_can_reprint_as_a_new_job()
+    {
+        using var factory = new PrintHostFactory();
+        using var client = factory.CreateApiClient();
+        await PrintHostFactory.AuthenticateAsync(client);
+
+        var revision = (await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/printer-profile")))
+            .GetProperty("profile").GetProperty("revision").GetString();
+        var jobId = Guid.NewGuid().ToString();
+        var stride = 576 / 8;
+        var post = await client.PostAsync("/api/print-jobs", PrintHostFactory.JsonBody(new
+        {
+            schemaVersion = 1,
+            clientJobId = jobId,
+            profileId = "virtual-80mm-8dpmm",
+            profileRevision = revision,
+            bitmap = new { widthDots = 576, heightDots = 64, strideBytes = stride, bitOrder = "msb-first", blackBit = 1,
+                dataBase64 = Convert.ToBase64String(new byte[stride * 64]) },
+        }));
+        Assert.Equal(HttpStatusCode.Accepted, post.StatusCode);
+
+        var job = await WaitForAsync(client, jobId, "rendered");
+        Assert.True(job.GetProperty("canReprint").GetBoolean());
+        Assert.Equal(3, job.GetProperty("artifacts").GetArrayLength());
+        var states = job.GetProperty("history").EnumerateArray().Select(h => h.GetProperty("state").GetString()).ToList();
+        Assert.Equal("accepted", states[0]);
+        Assert.Equal("rendered", states[^1]);
+
+        var png = await client.GetAsync($"/api/admin/jobs/{jobId}/artifacts/appearance");
+        Assert.Equal("image/png", png.Content.Headers.ContentType?.MediaType);
+
+        // 손님이 '처음으로'를 눌러 서버 이미지가 지워져도, 보관 시간 안에는 관리자가 다시 그릴 수 있다.
+        await client.PostAsync("/api/session/artifacts/clear", PrintHostFactory.JsonBody(new { schemaVersion = 1 }));
+        var gone = await client.GetAsync($"/api/admin/jobs/{jobId}/artifacts/appearance");
+        Assert.Equal(HttpStatusCode.Gone, gone.StatusCode);
+
+        var reprint = await PrintHostFactory.ReadJsonAsync(await client.PostAsync(
+            $"/api/admin/jobs/{jobId}/reprint", PrintHostFactory.JsonBody(new { schemaVersion = 1, target = "current" })));
+        var newId = reprint.GetProperty("clientJobId").GetString()!;
+        Assert.NotEqual(jobId, newId);
+        Assert.Equal(jobId, reprint.GetProperty("reprintOf").GetString());
+        Assert.Equal("admin", reprint.GetProperty("origin").GetString());
+        await WaitForAsync(client, newId, "rendered");
+
+        var badTarget = await client.PostAsync(
+            $"/api/admin/jobs/{jobId}/reprint", PrintHostFactory.JsonBody(new { schemaVersion = 1, target = "laser" }));
+        Assert.Equal(HttpStatusCode.BadRequest, badTarget.StatusCode);
+
+        var clientLog = await client.PostAsync("/api/ops/client-log", PrintHostFactory.JsonBody(
+            new { schemaVersion = 1, level = "error", area = "camera", message = "카메라가 꺼졌어요" }));
+        Assert.Equal(HttpStatusCode.NoContent, clientLog.StatusCode);
+
+        var logs = await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/admin/logs?limit=200"));
+        var lines = logs.GetProperty("entries").EnumerateArray()
+            .Select(e => $"{e.GetProperty("area").GetString()}|{e.GetProperty("message").GetString()}").ToList();
+        Assert.Contains(lines, l => l.StartsWith("web:camera|카메라가 꺼졌어요"));
+        Assert.Contains(lines, l => l.StartsWith("admin|관리자가 다시 출력"));
+        Assert.Contains(lines, l => l.StartsWith("api|POST /api/admin/jobs/") && l.Contains("VALIDATION_FAILED"));
+        Assert.Contains(lines, l => l.StartsWith("print|rendered"));
+
+        var sessions = await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/admin/sessions"));
+        Assert.True(sessions.GetArrayLength() >= 1);
+
+        // 보관함: 원본 컷 업로드(JPEG만), 비트맵·결과 PNG 저장, 보관함 비트맵으로 다시 출력, 삭제.
+        var jpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3 };
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/api/ops/photo", PrintHostFactory.JsonBody(
+            new { schemaVersion = 1, label = "cut-1", imageBase64 = Convert.ToBase64String(jpeg) }))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/api/ops/photo", PrintHostFactory.JsonBody(
+            new { schemaVersion = 1, label = "x", imageBase64 = Convert.ToBase64String([1, 2, 3, 4]) }))).StatusCode);
+
+        var day = (await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/admin/archive")))
+            .GetProperty("days")[0].GetProperty("day").GetString()!;
+        var names = (await PrintHostFactory.ReadJsonAsync(await client.GetAsync($"/api/admin/archive/{day}")))
+            .EnumerateArray().Select(f => f.GetProperty("name").GetString()!).ToList();
+        Assert.Contains(names, n => n.EndsWith("_cut-1.jpg"));
+        Assert.Contains(names, n => n.EndsWith($"_bitmap-{jobId}.json"));
+        Assert.Contains(names, n => n.Contains(jobId[..8]) && n.EndsWith("_appearance.png"));
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/admin/archive/{day}/..%2Fops-log.jsonl")).StatusCode);
+
+        var bitmapFile = names.First(n => n.EndsWith($"_bitmap-{jobId}.json"));
+        var fromArchive = await PrintHostFactory.ReadJsonAsync(await client.PostAsync(
+            $"/api/admin/archive/{day}/{bitmapFile}/reprint", PrintHostFactory.JsonBody(new { schemaVersion = 1, target = "virtual" })));
+        await WaitForAsync(client, fromArchive.GetProperty("clientJobId").GetString()!, "rendered");
+
+        var delete = new HttpRequestMessage(HttpMethod.Delete, "/api/admin/archive")
+        {
+            Content = PrintHostFactory.JsonBody(new { schemaVersion = 1 }),
+        };
+        Assert.True((await PrintHostFactory.ReadJsonAsync(await client.SendAsync(delete))).GetProperty("deleted").GetInt32() >= names.Count);
+        Assert.Equal(0, (await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/admin/archive"))).GetProperty("days").GetArrayLength());
+    }
+
+    private static async Task<JsonElement> WaitForAsync(HttpClient client, string jobId, string state)
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            var jobs = await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/admin/jobs"));
+            var job = jobs.EnumerateArray().FirstOrDefault(j => j.GetProperty("clientJobId").GetString() == jobId);
+            if (job.ValueKind != JsonValueKind.Undefined && job.GetProperty("state").GetString() == state) return job;
+            await Task.Delay(50);
+        }
+
+        throw new TimeoutException($"{jobId} did not reach {state}");
+    }
+}

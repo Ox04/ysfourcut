@@ -12,6 +12,7 @@ using YsFourcut.Host.Printing.Virtual;
 using YsFourcut.Host.Profiles;
 using YsFourcut.Host.Rendering;
 using YsFourcut.Host.Security;
+using YsFourcut.Host.Ops;
 using YsFourcut.Host.Remote;
 using YsFourcut.Host.Stylize;
 using YsFourcut.Host.Worker;
@@ -120,7 +121,18 @@ builder.Services.AddSingleton(sp => new StylizeService(
     AppDirectories.ResolveConfigDirectory(sp.GetRequiredService<IConfiguration>()),
     string.Equals(builder.Configuration["StylizeProvider"], "fake", StringComparison.OrdinalIgnoreCase),
     new HttpClient { Timeout = TimeSpan.FromSeconds(180) },
-    sp.GetRequiredService<ILogger<StylizeService>>()));
+    sp.GetRequiredService<ILogger<StylizeService>>(),
+    sp.GetRequiredService<YsFourcut.Host.Ops.OpsLog>()));
+
+// 95번: 운영 로그(메모리 1000건 + state/ops-log.jsonl). 사진·키는 넣지 않는다.
+builder.Services.AddSingleton(sp => new YsFourcut.Host.Ops.OpsLog(
+    AppDirectories.ResolveStateDirectory(sp.GetRequiredService<IConfiguration>()),
+    sp.GetRequiredService<TimeProvider>()));
+
+builder.Services.AddSingleton(sp => new ImageArchive(
+    AppDirectories.ResolveStateDirectory(sp.GetRequiredService<IConfiguration>()),
+    sp.GetRequiredService<TimeProvider>(),
+    sp.GetRequiredService<OpsLog>()));
 
 // 94번: 리모컨 명령·부스 상태(메모리).
 builder.Services.AddSingleton<RemoteHub>();
@@ -155,6 +167,7 @@ app.MapPrinterEndpoints();
 app.MapPrintJobEndpoints();
 app.MapStylizeEndpoints();
 app.MapRemoteEndpoints();
+app.MapOpsEndpoints();
 
 app.Logger.LogInformation(
     "printerMode={PrinterMode}, 프로필 설정 파일={SettingsPath}",

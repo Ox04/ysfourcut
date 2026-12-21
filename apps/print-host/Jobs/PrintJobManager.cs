@@ -22,9 +22,16 @@ public sealed class PrintJobManager(
     VirtualFaultStore faults,
     HostInfo hostInfo,
     TimeProvider clock,
-    ILogger<PrintJobManager> logger) : IDisposable
+    ILogger<PrintJobManager> logger,
+    Ops.OpsLog? ops = null,
+    Ops.ImageArchive? archive = null) : IDisposable
 {
     private const int MaxRememberedJobs = 32;
+
+    /// <summary>관리자 다시 출력을 위해 최종 비트맵을 메모리에 두는 시간. 지나면 버린다(호스트 재시작에도 사라짐).</summary>
+    public static readonly TimeSpan BitmapRetention = TimeSpan.FromMinutes(15);
+
+    private readonly Ops.OpsLog _ops = ops ?? Ops.OpsLog.InMemory();
 
     private readonly object _gate = new();
     private readonly Dictionary<string, PrintJob> _jobs = new(StringComparer.Ordinal);
@@ -39,7 +46,10 @@ public sealed class PrintJobManager(
         string clientJobId,
         DecodedBitmap bitmap,
         PrinterProfile profile,
-        out JobError? error)
+        out JobError? error,
+        PrinterMode? forceMode = null,
+        string origin = "booth",
+        string? reprintOf = null)
     {
         var requestDigest = PrintJob.ComputeRequestDigest(bitmap.SourceDigest, profile.ProfileId, profile.Revision);
 
@@ -54,10 +64,12 @@ public sealed class PrintJobManager(
                         StatusCodes.Status409Conflict,
                         ErrorCodes.JobIdConflict,
                         "같은 작업 번호로 다른 내용을 보냈습니다. 새 작업 번호를 만들어 주세요.");
+                    _ops.Warn("print", "같은 작업 번호로 다른 내용이 와서 거부", sessionId, clientJobId);
                     return null;
                 }
 
                 // 같은 UUID + 같은 내용이면 기존 작업을 그대로 돌려준다. 이미지를 다시 만들지 않는다.
+                _ops.Info("print", $"같은 작업 재요청(중복 방지, 상태 {existing.State})", sessionId, clientJobId);
                 error = null;
                 return new JobSubmission(existing, IsExisting: true);
             }
@@ -68,6 +80,7 @@ public sealed class PrintJobManager(
                     StatusCodes.Status409Conflict,
                     ErrorCodes.PrinterBusy,
                     "이미 진행 중인 출력이 있습니다.");
+                _ops.Warn("print", $"다른 출력({active.ClientJobId[..8]}) 진행 중이라 거부", sessionId, clientJobId);
                 return null;
             }
 
@@ -83,7 +96,7 @@ public sealed class PrintJobManager(
                 RequestDigest = requestDigest,
                 SourceDigest = bitmap.SourceDigest,
                 ProfileSnapshot = profile,
-                PrinterMode = backend.Mode.ToApiValue(),
+                PrinterMode = (forceMode ?? backend.Mode).ToApiValue(),
                 AppearanceSeed = PrintJob.ComputeAppearanceSeed(clientJobId),
                 AppearanceRevision = Rendering.ReceiptAppearanceRenderer.Revision,
                 EstimatedEffects = [],
@@ -92,7 +105,12 @@ public sealed class PrintJobManager(
                 CreatedAtUtc = now,
                 UpdatedAtUtc = now,
                 State = PrintJobStates.Accepted,
+                Origin = origin,
+                ReprintOf = reprintOf,
+                Bitmap = bitmap,
+                BitmapExpiresAtUtc = now + BitmapRetention,
             };
+            job.History.Add(new JobStep(now, PrintJobStates.Accepted, null, null));
 
             // 출력을 시작하기 전에 기록부터 남긴다. 기록에 실패하면 작업을 시작하지 않는다.
             try
@@ -102,6 +120,7 @@ public sealed class PrintJobManager(
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 logger.LogError(ex, "작업 기록 저장 실패로 접수를 거부했습니다.");
+                _ops.Error("print", "작업 기록을 디스크에 못 써서 접수 거부(디스크·권한 확인)", sessionId, clientJobId, ex.GetType().Name);
                 error = new JobError(
                     StatusCodes.Status500InternalServerError,
                     ErrorCodes.JobRecordFailed,
@@ -111,6 +130,11 @@ public sealed class PrintJobManager(
 
             _jobs[clientJobId] = job;
             _activeJobId = clientJobId;
+            _ops.Info("print",
+                $"접수 {job.PrinterMode} {bitmap.WidthDots}×{bitmap.HeightDots} 프로필 {profile.ProfileId}@{profile.Revision}"
+                + (reprintOf is null ? "" : $" · {reprintOf[..8]} 다시 출력"),
+                sessionId, clientJobId, $"origin={origin}");
+            archive?.SaveBitmap(sessionId, clientJobId, bitmap);
             TrimRememberedJobsUnlocked();
 
             _activeRender = Task.Run(() => RenderAsync(job, bitmap), CancellationToken.None);
@@ -125,7 +149,33 @@ public sealed class PrintJobManager(
     {
         lock (_gate)
         {
+            DropExpiredBitmapsUnlocked();
             return [.. _jobs.Values.OrderByDescending(j => j.CreatedAtUtc)];
+        }
+    }
+
+    /// <summary>관리자용: 세션과 상관없이 찾는다.</summary>
+    public PrintJob? FindAny(string clientJobId)
+    {
+        lock (_gate)
+        {
+            DropExpiredBitmapsUnlocked();
+            return _jobs.GetValueOrDefault(clientJobId);
+        }
+    }
+
+    public void SetNote(PrintJob job, string? note)
+    {
+        lock (_gate) job.AdminNote = note;
+        _ops.Info("admin", $"작업 메모: {note ?? "(지움)"}", job.SessionId, job.ClientJobId);
+    }
+
+    private void DropExpiredBitmapsUnlocked()
+    {
+        var now = clock.GetUtcNow();
+        foreach (var j in _jobs.Values)
+        {
+            if (j.Bitmap is not null && now >= j.BitmapExpiresAtUtc) j.Bitmap = null;
         }
     }
 
@@ -207,6 +257,7 @@ public sealed class PrintJobManager(
         catch (Exception ex)
         {
             logger.LogError(ex, "출력 처리 중 처리하지 못한 오류");
+            _ops.Error("print", "출력 처리 중 예상 못 한 예외", job.SessionId, job.ClientJobId, ex.GetType().Name + ": " + ex.Message);
 
             // 이미 확정된 작업(예: 게시 후 기록 갱신에서 난 예외)을 실패로 뒤집지 않는다.
             if (job.QueueBusy)
@@ -273,6 +324,8 @@ public sealed class PrintJobManager(
 
         if (!result.Succeeded)
         {
+            foreach (var a in result.Artifacts) archive?.Save(job.SessionId, job.ClientJobId, $"partial-{a.Kind}.png", a.Bytes);
+
             // 진단용 부분 이미지가 있으면 보관하되 rendered로 바꾸지 않는다.
             if (result.IsPartial && result.Artifacts.Count > 0 &&
                 artifacts.TryPublish(job.SessionId, job.ClientJobId, result.Artifacts, job.ClearGeneration, out _))
@@ -305,6 +358,8 @@ public sealed class PrintJobManager(
             return;
         }
 
+        foreach (var a in result.Artifacts) archive?.Save(job.SessionId, job.ClientJobId, $"{a.Kind}.png", a.Bytes);
+
         if (!artifacts.TryPublish(job.SessionId, job.ClientJobId, result.Artifacts, job.ClearGeneration, out var publishFailure))
         {
             Fail(job, ErrorCodes.RenderLimitExceeded, publishFailure ?? "결과 이미지를 보관하지 못했습니다.");
@@ -321,6 +376,7 @@ public sealed class PrintJobManager(
             job.FailureMessage = null;
             job.UpdatedAtUtc = clock.GetUtcNow();
             ReleaseActiveUnlocked(job);
+            Step(job);
         }
 
         WriteRecordSafely(job);
@@ -372,9 +428,22 @@ public sealed class PrintJobManager(
             {
                 ReleaseActiveUnlocked(job);
             }
+
+            Step(job);
         }
 
         WriteRecordSafely(job);
+    }
+
+    /// <summary>단계 기록 + 운영 로그. _gate 안에서 부른다.</summary>
+    private void Step(PrintJob job)
+    {
+        job.History.Add(new JobStep(job.UpdatedAtUtc, job.State, job.FailureCode, job.FailureMessage));
+        var took = (job.UpdatedAtUtc - job.CreatedAtUtc).TotalSeconds;
+        var text = $"{job.State} ({took:0.0}초)" + (job.FailureMessage is null ? "" : $" · {job.FailureMessage}");
+        if (job.State is PrintJobStates.OutcomeUnknown) _ops.Error("print", text, job.SessionId, job.ClientJobId, job.FailureCode);
+        else if (job.FailureCode is not null) _ops.Warn("print", text, job.SessionId, job.ClientJobId, job.FailureCode);
+        else _ops.Info("print", text, job.SessionId, job.ClientJobId);
     }
 
     private void ReleaseActiveUnlocked(PrintJob job)

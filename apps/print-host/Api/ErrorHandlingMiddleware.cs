@@ -38,6 +38,8 @@ public sealed class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorH
         {
             // 사진·비트맵·인증값이 섞일 수 있는 상세는 응답에 넣지 않는다.
             logger.LogError(ex, "처리하지 못한 오류가 발생했습니다.");
+            context.RequestServices.GetService<Ops.OpsLog>()?.Error("api",
+                $"{context.Request.Method} {context.Request.Path} 처리 중 예외", null, null, ex.GetType().Name + ": " + ex.Message);
             await ApiResults.WriteErrorAsync(
                 context,
                 StatusCodes.Status500InternalServerError,

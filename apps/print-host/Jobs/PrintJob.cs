@@ -26,6 +26,8 @@ public static class PrintJobStates
 /// 진행 중인 작업 하나의 메모리 상태. 접수 시점에 프로필·모드·외형 revision·seed를 스냅샷으로 고정해
 /// 대기 중 설정이 바뀌어도 결과가 달라지지 않게 한다.
 /// </summary>
+public sealed record JobStep(DateTimeOffset At, string State, string? Code, string? Message);
+
 public sealed class PrintJob
 {
     public required string ClientJobId { get; init; }
@@ -74,6 +76,21 @@ public sealed class PrintJob
 
     /// <summary>기록에서 복원한 작업(호스트 재시작 뒤)은 결과 이미지가 없다.</summary>
     public bool RestoredFromRecord { get; init; }
+
+    // 95번: 관리자 화면용 상세. 사진은 없고 단계 기록과, 다시 출력용 최종 1비트 비트맵(메모리·제한 시간)만 둔다.
+    public List<JobStep> History { get; } = [];
+
+    /// <summary>booth(손님 화면) / test(테스트 인쇄) / admin(관리자 다시 출력)</summary>
+    public string Origin { get; init; } = "booth";
+
+    public string? ReprintOf { get; init; }
+
+    public string? AdminNote { get; set; }
+
+    /// <summary>관리자 다시 출력용. <see cref="BitmapExpiresAtUtc"/>가 지나면 버린다. 디스크에 쓰지 않는다.</summary>
+    public DecodedBitmap? Bitmap { get; set; }
+
+    public DateTimeOffset BitmapExpiresAtUtc { get; init; }
 
     public bool IsPhysical => PrinterMode == Printing.PrinterModeNames.Physical;
 

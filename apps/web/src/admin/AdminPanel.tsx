@@ -13,6 +13,7 @@ import { useStripComposition } from '../compose/useStripComposition';
 import { stylizeErrorMessage, stylizePhoto } from '../compose/useStylizedPhotos';
 import { usePrintJob } from '../print/usePrintJob';
 import { openPrinterWindow } from './printerChannel';
+import { ArchivePanel, BoothControlPanel, JobsPanel, LogPanel, PlaybookPanel, SessionsPanel } from './OpsPanels';
 import { Button } from '../ui/Button';
 import { StatusBadge, TicketPanel } from '../ui/parts';
 
@@ -23,6 +24,7 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString('ko-KR', { hour12
 
 export function AdminPanel({ orientation, bleed }: { orientation: StripOrientation; bleed: BleedModel }) {
   const [status, setStatus] = useState<AdminStatusResponse | null>(null);
+  const [logJob, setLogJob] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<{ model: string; base: string; styles: Record<string, string> } | null>(null);
@@ -92,6 +94,15 @@ export function AdminPanel({ orientation, bleed }: { orientation: StripOrientati
           {error}
         </p>
       )}
+
+      {/* 95번: 운영 — 부스 제어·출력 작업(복구)·로그를 맨 위에 둔다. */}
+      <div className="admin__grid">
+        <BoothControlPanel />
+        <SessionsPanel />
+      </div>
+      <JobsPanel onShowLogs={setLogJob} />
+      <LogPanel jobFilter={logJob} onClearJob={() => setLogJob(null)} />
+      <ArchivePanel />
 
       <div className="admin__grid">
         <TicketPanel title="상태">
@@ -293,26 +304,7 @@ export function AdminPanel({ orientation, bleed }: { orientation: StripOrientati
             </table>
           )}
         </TicketPanel>
-        <TicketPanel title="최근 출력 작업">
-          {status.jobs.length === 0 ? (
-            <p className="admin__hint">이번 실행에서는 아직 없어요.</p>
-          ) : (
-            <table className="admin__table">
-              <tbody>
-                {status.jobs.map((j) => (
-                  <tr key={j.clientJobId}>
-                    <td>{time(j.createdAt)}</td>
-                    <td>
-                      <code>{j.clientJobId.slice(0, 8)}</code>
-                    </td>
-                    <td>{j.state}</td>
-                    <td className="admin__bad">{j.failureMessage ?? ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </TicketPanel>
+        <PlaybookPanel />
       </div>
     </main>
   );

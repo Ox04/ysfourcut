@@ -59,6 +59,7 @@ public static class BootstrapEndpoints
             }
 
             var (token, session) = sessions.Create();
+            context.RequestServices.GetService<Ops.OpsLog>()?.Info("session", "새 화면이 연결됨", session.SessionId);
             context.Response.Cookies.Append(
                 LocalAccessOptions.SessionCookieName,
                 token,

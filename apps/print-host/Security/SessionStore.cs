@@ -69,6 +69,9 @@ public sealed class SessionStore(TimeProvider clock)
 
     public int Count => _sessions.Count;
 
+    /// <summary>관리자 화면용(토큰은 내보내지 않는다).</summary>
+    public IReadOnlyList<LocalSession> All() => [.. _sessions.Values.OrderByDescending(s => s.LastSeenUtc)];
+
     private void PruneExpired()
     {
         var now = clock.GetUtcNow();

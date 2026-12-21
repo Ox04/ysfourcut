@@ -1,5 +1,6 @@
 using YsFourcut.Host.Contracts;
 using YsFourcut.Host.Jobs;
+using YsFourcut.Host.Ops;
 using YsFourcut.Host.Platform;
 using YsFourcut.Host.Printing;
 using YsFourcut.Host.Profiles;
@@ -64,7 +65,7 @@ public static class StylizeEndpoints
             service.Settings.Enabled && service.KeyPresent,
             [.. StylizeService.Presets.Select(p => new StyleView(p.Id, p.Name, p.Summary))]))).RequireLocalSession();
 
-        app.MapPost("/api/stylize", async (StylizeRequest? request, StylizeService service, CancellationToken ct) =>
+        app.MapPost("/api/stylize", async (StylizeRequest? request, StylizeService service, HttpContext context, ImageArchive archive, CancellationToken ct) =>
         {
             if (request is null || request.SchemaVersion != ApiSchema.Version)
             {
@@ -86,9 +87,12 @@ public static class StylizeEndpoints
                 return ApiResults.Error(400, ErrorCodes.ValidationFailed, "styleId와 JPEG 사진(700KB 이하)이 필요합니다.");
             }
 
+            var session = context.GetLocalSession().SessionId;
+            archive.Save(session, null, $"ai-{request.StyleId}-in.jpg", photo);
             try
             {
                 var (image, mime) = await service.StylizeAsync(photo, request.StyleId, ct);
+                archive.Save(session, null, $"ai-{request.StyleId}-out.{(mime == "image/jpeg" ? "jpg" : "png")}", image);
                 return Results.Ok(new StylizeResponse(ApiSchema.Version, request.StyleId, mime, Convert.ToBase64String(image)));
             }
             catch (StylizeException ex)
@@ -146,7 +150,7 @@ public static class StylizeEndpoints
 
         // 가짜 프린터: 실물 모드에서만 켤 수 있다. 메모리에만 두므로 서버를 다시 켜면 실물로 돌아간다.
         app.MapPut("/api/admin/printer", (
-            AdminPrinterUpdate? update, StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host, FakePrinterSwitch fake) =>
+            AdminPrinterUpdate? update, StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host, FakePrinterSwitch fake, OpsLog ops) =>
         {
             if (update is null || update.SchemaVersion != ApiSchema.Version)
             {
@@ -159,6 +163,7 @@ public static class StylizeEndpoints
             }
 
             fake.On = update.Fake;
+            ops.Info("admin", update.Fake ? "가짜 프린터 켬(종이 대신 화면)" : "가짜 프린터 끔(실물 출력)");
             return Results.Ok(BuildStatus(service, jobs, profiles, host, fake));
         }).RequireLocalSession();
     }

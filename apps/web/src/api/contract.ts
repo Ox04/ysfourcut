@@ -397,6 +397,54 @@ export type StylizeEvent = {
   tokens: number | null;
 };
 
+// 95번 운영 로그·관리자 복구
+export type OpsLevel = 'info' | 'warn' | 'error';
+
+export type OpsEntry = {
+  seq: number;
+  at: string;
+  level: OpsLevel;
+  area: string;
+  message: string;
+  session: string | null;
+  job: string | null;
+  detail: string | null;
+};
+
+export type OpsLogResponse = { last: number; entries: OpsEntry[] };
+
+export type JobStep = { at: string; state: string; code: string | null; message: string | null };
+
+export type AdminJobDetail = {
+  clientJobId: string;
+  session: string;
+  origin: 'booth' | 'test' | 'admin' | string;
+  reprintOf: string | null;
+  printerMode: 'virtual' | 'physical';
+  state: PrintJobState;
+  failureCode: string | null;
+  failureMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+  profileId: string;
+  profileRevision: string;
+  widthDots: number | null;
+  heightDots: number | null;
+  canReprint: boolean;
+  bitmapExpiresAt: string;
+  artifacts: ArtifactKind[];
+  adminNote: string | null;
+  history: JobStep[];
+};
+
+export type AdminSessionView = { session: string; createdAt: string; lastSeen: string; jobs: number; artifacts: number };
+
+export type ReprintTarget = 'current' | 'physical' | 'virtual';
+
+export type ArchiveDay = { day: string; files: number; bytes: number };
+
+export type ArchiveFile = { name: string; bytes: number; at: string };
+
 // 94번 리모컨
 export type RemoteCommandName = 'start' | 'demo' | 'print' | 'retake' | 'home' | 'style';
 

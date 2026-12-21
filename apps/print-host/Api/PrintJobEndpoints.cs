@@ -133,7 +133,7 @@ public static class PrintJobEndpoints
 
             var session = context.GetLocalSession();
             var submission = jobs.Submit(
-                session.SessionId, request.ClientJobId!, TestPattern.Create(profile.Paper.ContentWidthDots), profile, out var error);
+                session.SessionId, request.ClientJobId!, TestPattern.Create(profile.Paper.ContentWidthDots), profile, out var error, origin: "test");
 
             return submission is null
                 ? ApiResults.Error(error!.StatusCode, error.Code, error.Message, error.Details)
