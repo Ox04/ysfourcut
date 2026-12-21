@@ -4,6 +4,9 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- PC 출력 호스트(127.0.0.1:4317, adb reverse)에만 접속한다 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 부팅 때 무선 디버깅을 다시 켜기 위함. adb로 한 번 `pm grant`해야 생긴다(build.sh install). -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
 
     <application
         android:label="Booth"
