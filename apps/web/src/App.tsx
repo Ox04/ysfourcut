@@ -8,6 +8,7 @@ import {
   type PrinterProfileResponse,
   type PrintersResponse,
 } from './api/contract';
+import { AdminPanel } from './admin/AdminPanel';
 import { BoothFlow } from './booth/BoothFlow';
 import { BoothPreview } from './booth/BoothPreview';
 import DevPrintCheck from './dev/DevPrintCheck';
@@ -46,6 +47,14 @@ export default function App() {
     }),
     [bleedStrength],
   );
+  // 93번: 노트북 관리자 화면. 주소 끝에 #admin을 붙여 연다.
+  const isAdminHash = () => typeof window !== 'undefined' && /(^#|&)admin(=|&|$)/.test(window.location.hash);
+  const [adminView, setAdminView] = useState(isAdminHash);
+  useEffect(() => {
+    const onHashChange = () => setAdminView(isAdminHash());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
   const [designPreview, setDesignPreview] = useState(
     () => import.meta.env.DEV && typeof window !== 'undefined' && window.location.hash.includes('scene='),
   );
@@ -112,6 +121,10 @@ export default function App() {
     },
     [load],
   );
+
+  if (state.kind === 'ready' && adminView) {
+    return <AdminPanel orientation={orientation} bleed={bleed} />;
+  }
 
   if (state.kind === 'ready') {
     return (
@@ -256,7 +269,10 @@ export default function App() {
             <p className="gate__meta">
               출력 모드 {state.health.printerMode} · 호스트 {state.health.hostVersion}
             </p>
-            <a className="btn btn--primary btn--lg" href={pairingUrl(import.meta.env.DEV)}>
+            <a
+              className="btn btn--primary btn--lg"
+              href={pairingUrl(import.meta.env.DEV) + (adminView ? '?to=admin' : '')}
+            >
               로컬 프로그램과 연결하기
             </a>
           </>

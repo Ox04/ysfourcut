@@ -23,6 +23,7 @@
 | 90 | done | tasks/handoffs/90.md — AHAPOS **CPP-3000** 확정(80mm/인쇄폭 72mm=576dot/8dot/mm·커터 있음·USB는 Virtual COM VID1FC9 PID2016·라벨 ESC/POS). 후속: Windows 연결 시 COM6(PnP VID 1CBE/0002 — 셀프테스트와 불일치), OEM 드라이버로 `CPP-3000` GDI 큐(203DPI·576dot) 확인, GDI 패턴 1장 종이 정상 출력(사용자 진술, 사진 기록 미보존). 가상 80mm 프리셋의 가로 기하와 실물이 일치함을 직접 대조. astraea를 인증 경로로 읽어 Web Serial+ESC/POS 확인, **`Image` 미사용(텍스트·QR만)**. 어댑터 `SerialEscPosPrinter` 결정, GDI 폐기. AC-90-01/02/03 전부 PASS. **우리 코드로 실제 출력한 적 없음** |
 | 91 | done | tasks/handoffs/91.md — 시리얼 ESC/POS 어댑터(USB Virtual COM, `GS v 0`), 호스트는 WSL + PowerShell 다리로 COM6. 작은 패턴 8dot/mm PASS·revision 검증, 네컷 3회, 전원 끔 → failed_before_submit → 재시도 출력. 감열 번짐 보정 1.8, 미리보기 실제 크기, 데모 촬영 |
 | 92 | done | tasks/handoffs/92.md — 토스 프론트 조작부(apps/toss-front, 기존 홈 앱 자리·Device Owner 유지): 기기 카메라 → 기기 안 합성(웹과 비트 동일 번짐 디더링) → adb reverse로 PC 호스트 → 실물 출력. 연결 끊김 시 수동 재시도만. |
+| 93 | done | tasks/handoffs/93.md — AI 그림체(OpenAI 이미지 편집, 관리자가 켤 때만) 5종 + 노트북 관리자 화면(#admin, 실험실에서 5종 생성·바로 출력). 웹 부스 편집 화면에서 선택. 토스 프론트 리모컨은 다음으로. |
 | 99 | on_demand | 원인 불명 실패가 있을 때만 |
 
 상태는 pending / in_progress / done / partial / blocked / deferred / on_demand를 사용한다. 실제 작업을 시작하거나 끝낼 때만 갱신한다. 환경 때문에 일부 검증이 남으면 done으로 덮지 않고 partial/blocked와 정확한 사유를 적는다.

@@ -12,6 +12,7 @@ using YsFourcut.Host.Printing.Virtual;
 using YsFourcut.Host.Profiles;
 using YsFourcut.Host.Rendering;
 using YsFourcut.Host.Security;
+using YsFourcut.Host.Stylize;
 using YsFourcut.Host.Worker;
 
 const string ListenUrl = "http://127.0.0.1:4317";
@@ -78,10 +79,14 @@ if (printerMode == PrinterMode.Physical)
 
     builder.Services.AddSingleton(new SerialPrinterOptions(portName.Trim()));
     builder.Services.AddSingleton<Func<SerialPrinterOptions, Stream>>(SerialPrinterOptions.OpenPort);
-    builder.Services.AddSingleton<IPrinterBackend, SerialEscPosPrinter>();
+    builder.Services.AddSingleton<SerialEscPosPrinter>();
+    // 관리자 화면의 가짜 프린터 스위치. 켜면 종이 대신 서버 외관 PNG만 만든다.
+    builder.Services.AddSingleton(new FakePrinterSwitch(available: true));
+    builder.Services.AddSingleton<IPrinterBackend, SwitchingPrinterBackend>();
 }
 else
 {
+    builder.Services.AddSingleton(new FakePrinterSwitch(available: false));
     builder.Services.AddSingleton<IPrinterBackend>(sp => sp.GetRequiredService<VirtualReceiptPrinter>());
 }
 builder.Services.AddSingleton<InMemoryReceiptArtifactStore>();
@@ -108,6 +113,13 @@ builder.Services.AddSingleton(sp =>
         AppDirectories.ResolveConfigDirectory(configuration),
         sp.GetRequiredService<ILogger<PrinterProfileStore>>());
 });
+
+// 93번: AI 그림체 변환. 관리자가 켜야 동작하고, 키는 환경변수 OPENAI_API_KEY에서만 읽는다.
+builder.Services.AddSingleton(sp => new StylizeService(
+    AppDirectories.ResolveConfigDirectory(sp.GetRequiredService<IConfiguration>()),
+    string.Equals(builder.Configuration["StylizeProvider"], "fake", StringComparison.OrdinalIgnoreCase),
+    new HttpClient { Timeout = TimeSpan.FromSeconds(180) },
+    sp.GetRequiredService<ILogger<StylizeService>>()));
 
 var app = builder.Build();
 
@@ -137,6 +149,7 @@ app.MapHealthEndpoints();
 app.MapBootstrapEndpoints();
 app.MapPrinterEndpoints();
 app.MapPrintJobEndpoints();
+app.MapStylizeEndpoints();
 
 app.Logger.LogInformation(
     "printerMode={PrinterMode}, 프로필 설정 파일={SettingsPath}",

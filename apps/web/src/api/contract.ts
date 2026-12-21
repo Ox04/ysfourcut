@@ -371,3 +371,77 @@ export type PrintJobStatusResponse = {
 export function strideBytesFor(widthDots: number): number {
   return Math.ceil(widthDots / 8);
 }
+
+// 93번: AI 그림체 변환(호스트가 OpenAI로 보낸다)과 관리자 화면.
+export type StyleView = { id: string; name: string; summary: string };
+
+export type StylizeInfoResponse = {
+  schemaVersion: number;
+  /** 관리자가 켰는지 */
+  enabled: boolean;
+  /** 켜졌고 API 키까지 있어 바로 쓸 수 있는지 */
+  ready: boolean;
+  styles: StyleView[];
+};
+
+export type StylizeResponse = { schemaVersion: number; styleId: string; mimeType: string; imageBase64: string };
+
+export type AdminStyleView = StyleView & { prompt: string; defaultPrompt: string };
+
+export type StylizeEvent = {
+  at: string;
+  styleId: string;
+  ok: boolean;
+  elapsedMs: number;
+  error: string | null;
+  tokens: number | null;
+};
+
+/** 실제 OpenAI 호출 누적(가짜 모델 제외). 토큰은 OpenAI 응답 usage 그대로. */
+export type StylizeUsage = {
+  calls: number;
+  succeeded: number;
+  failed: number;
+  inputTokens: number;
+  outputTokens: number;
+  since: string;
+};
+
+export type AdminJobView = {
+  clientJobId: string;
+  state: PrintJobState;
+  createdAt: string;
+  failureCode: string | null;
+  failureMessage: string | null;
+};
+
+export type AdminStatusResponse = {
+  schemaVersion: number;
+  printerMode: PrinterMode;
+  profileName: string;
+  hostInstanceId: string;
+  provider: 'openai' | 'fake';
+  keyPresent: boolean;
+  enabled: boolean;
+  model: string;
+  quality: string;
+  qualities: string[];
+  basePrompt: string;
+  defaultBasePrompt: string;
+  styles: AdminStyleView[];
+  events: StylizeEvent[];
+  jobs: AdminJobView[];
+  fakePrinterAvailable: boolean;
+  fakePrinter: boolean;
+  usage: StylizeUsage;
+};
+
+export type AdminStylizeUpdate = {
+  schemaVersion: number;
+  enabled?: boolean;
+  model?: string;
+  quality?: string;
+  /** 빈 문자열이면 기본값으로 되돌린다 */
+  basePrompt?: string;
+  stylePrompts?: Record<string, string>;
+};

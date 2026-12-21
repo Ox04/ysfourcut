@@ -1172,3 +1172,117 @@
   max-width: 46ch;
   margin: 0 auto;
 }
+
+/* 93번: 노트북 관리자 화면(#admin). 기존 패널·버튼 토큰을 그대로 쓴다. */
+.admin {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--sp-6, 24px);
+  display: grid;
+  gap: var(--sp-5, 20px);
+}
+.admin__header { display: flex; justify-content: space-between; align-items: center; }
+.admin__title { margin: 0; font-size: 1.6rem; }
+.admin__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: var(--sp-5, 20px); }
+.admin__error { color: var(--danger, #b42318); font-weight: 600; }
+.admin__facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
+.admin__facts dt { font-weight: 700; }
+.admin__facts dd { margin: 0; }
+.admin__switch { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 1.1rem; }
+.admin__switch input { width: 22px; height: 22px; }
+.admin__hint { color: var(--ink-soft); margin: 8px 0; }
+.admin__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.admin__prompts { display: grid; gap: 12px; }
+.admin__prompts label { display: grid; gap: 4px; font-weight: 700; }
+.admin__prompts input, .admin__prompts textarea { font: inherit; font-weight: 400; padding: 8px; width: 100%; box-sizing: border-box; }
+.admin__link { justify-self: start; background: none; border: none; padding: 0; color: var(--ink-soft); text-decoration: underline; cursor: pointer; }
+.admin__style-list { margin: 8px 0 12px; padding-left: 20px; }
+.admin__table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.admin__table td { padding: 4px 8px; border-bottom: 1px solid var(--paper-sunken); vertical-align: top; }
+.admin__bad { color: var(--danger, #b42318); }
+.lab__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-top: 12px; }
+.lab__card { margin: 0; display: grid; gap: 6px; }
+.lab__card img, .lab__empty { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--paper-sunken); }
+.lab__empty { display: grid; place-items: center; text-align: center; padding: 8px; box-sizing: border-box; color: var(--ink-soft); }
+.lab__card figcaption { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 700; }
+.lab__print { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
+.lab__print-preview img { width: 100%; image-rendering: pixelated; border: 1px solid var(--paper-sunken); }
+
+/* 가짜 프린터 창(#printer). 종이는 슬롯에서 한 줄씩 끊어 밀려 나온다. */
+.printer {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px 16px;
+  background: #2b2a28;
+  color: #e8e4dc;
+}
+.printer__body {
+  position: relative;
+  z-index: 1;
+  width: 360px;
+  padding: 18px 20px 26px;
+  border-radius: 18px 18px 6px 6px;
+  background: linear-gradient(#f2efe8, #d9d4ca);
+  color: #3a3833;
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.45);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+.printer__led {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: #6d6a63;
+}
+.printer__led--on {
+  background: #3fbf5f;
+  box-shadow: 0 0 6px #3fbf5f;
+}
+.printer__slot {
+  position: absolute;
+  left: 22px;
+  right: 22px;
+  bottom: 8px;
+  height: 6px;
+  border-radius: 3px;
+  background: #1c1b19;
+}
+.printer__paper-well {
+  width: 320px;
+  margin-top: -6px;
+  overflow: hidden;
+}
+.printer__paper {
+  display: block;
+  width: 100%;
+  filter: drop-shadow(0 6px 10px rgb(0 0 0 / 0.4));
+  animation: printer-feed 4.5s steps(48, end) both;
+}
+@keyframes printer-feed {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .printer__paper {
+    animation: none;
+  }
+}
+.printer__idle,
+.printer__count {
+  margin-top: 16px;
+  font-size: 13px;
+  opacity: 0.7;
+}
+
+.lab__camera {
+  max-width: 480px;
+  margin: 12px 0;
+}

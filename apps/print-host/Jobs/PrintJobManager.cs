@@ -120,6 +120,15 @@ public sealed class PrintJobManager(
         }
     }
 
+    /// <summary>관리자 화면용. 이번 실행에서 기억 중인 작업을 최신순으로(세션 구분 없이) 돌려준다.</summary>
+    public IReadOnlyList<PrintJob> Recent()
+    {
+        lock (_gate)
+        {
+            return [.. _jobs.Values.OrderByDescending(j => j.CreatedAtUtc)];
+        }
+    }
+
     public PrintJob? Find(string sessionId, string clientJobId)
     {
         lock (_gate)
@@ -251,7 +260,8 @@ public sealed class PrintJobManager(
                     bitmap,
                     job.AppearanceSeed,
                     job.EstimatedEffects,
-                    job.InjectedFault),
+                    job.InjectedFault,
+                    PrinterModeResolver.Resolve(job.PrinterMode)),
                 _shutdown.Token);
         }
         catch (Exception ex)
