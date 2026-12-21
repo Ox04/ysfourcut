@@ -83,7 +83,9 @@ if (printerMode == PrinterMode.Physical)
     builder.Services.AddSingleton<Func<SerialPrinterOptions, Stream>>(SerialPrinterOptions.OpenPort);
     builder.Services.AddSingleton<SerialEscPosPrinter>();
     // 관리자 화면의 가짜 프린터 스위치. 켜면 종이 대신 서버 외관 PNG만 만든다.
-    builder.Services.AddSingleton(new FakePrinterSwitch(available: true));
+    builder.Services.AddSingleton(sp => new FakePrinterSwitch(
+        available: true,
+        Path.Combine(AppDirectories.ResolveConfigDirectory(sp.GetRequiredService<IConfiguration>()), "printer.json")));
     builder.Services.AddSingleton<IPrinterBackend, SwitchingPrinterBackend>();
 }
 else
@@ -92,6 +94,7 @@ else
     builder.Services.AddSingleton<IPrinterBackend>(sp => sp.GetRequiredService<VirtualReceiptPrinter>());
 }
 builder.Services.AddSingleton<InMemoryReceiptArtifactStore>();
+builder.Services.AddSingleton<PrinterFeed>();
 builder.Services.AddSingleton(sp => new PrintJobRecordStore(
     AppDirectories.ResolveStateDirectory(sp.GetRequiredService<IConfiguration>()),
     sp.GetRequiredService<ILogger<PrintJobRecordStore>>()));

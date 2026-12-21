@@ -61,6 +61,10 @@ public static class OpsEndpoints
 
     public static void MapOpsEndpoints(this WebApplication app)
     {
+        // 가짜 프린터 창이 1초마다 묻는다: 마지막 화면 출력 순번과 작업 번호. 이미지는 관리자 결과 API로 받는다.
+        app.MapGet("/api/printer/feed", (PrinterFeed feed) =>
+            Results.Ok(new { seq = feed.Last.Seq, clientJobId = feed.Last.JobId })).RequireLocalSession();
+
         // 손님 화면·리모컨에서 난 오류(촬영 실패, AI 변환 실패, 화면 예외 등). 글자만 받는다.
         app.MapPost("/api/ops/client-log", (ClientLogRequest? request, HttpContext context, OpsLog ops) =>
         {

@@ -166,6 +166,9 @@ export const api = {
 
   adminJobs: () => request<AdminJobDetail[]>('/api/admin/jobs'),
 
+  /** 가짜 프린터 창: 서버가 마지막으로 화면 출력한 작업(순번). */
+  printerFeed: () => request<{ seq: number; clientJobId: string | null }>('/api/printer/feed'),
+
   uploadPhoto: (label: string, imageBase64: string, flow?: FlowTag) =>
     request<void>('/api/ops/photo', {
       method: 'POST',

@@ -15,9 +15,9 @@ public static class BootstrapEndpoints
         {
             var code = codes.Issue();
             var separator = options.AppUrl.Contains('#', StringComparison.Ordinal) ? string.Empty : "#";
-            // /pair?to=admin|remote면 연결 뒤 그 화면(#admin, #remote)으로 돌아간다.
+            // /pair?to=admin|remote|printer면 연결 뒤 그 화면(#admin, #remote, #printer)으로 돌아간다.
             var to = context.Request.Query["to"].ToString();
-            if (to is "admin" or "remote") separator += to + "&";
+            if (to is "admin" or "remote" or "printer") separator += to + "&";
 
             // Results.Redirect는 Location 값(=일회용 코드)을 프레임워크 Information 로그에 남긴다.
             // 로그 수준 설정에 기대지 않도록 헤더를 직접 쓰고 상태 코드만 돌려준다.

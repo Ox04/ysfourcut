@@ -2,7 +2,6 @@
 // 서버 PNG는 인증 fetch로 받아 Blob URL로만 표시하고, 쓰지 않는 URL은 즉시 해제한다.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { sendToPrinterWindow } from '../admin/printerChannel';
 import { ApiError, api, fetchArtifactBlobUrl } from '../api/client';
 import { SCHEMA_VERSION, type ArtifactKind, type PrintJobStatusResponse } from '../api/contract';
 import {
@@ -104,11 +103,6 @@ export function usePrintJob({ pollIntervalMs = POLL_INTERVAL_MS }: UsePrintJobOp
                     : CLIENT_ERROR_MESSAGES_KO.ARTIFACT_FETCH_FAILED;
                 break;
               }
-            }
-
-            // 가짜 프린터 창(#printer)에 서버가 만든 외관 PNG를 보낸다. 실물 출력은 종이가 나오므로 보내지 않는다.
-            if (failure === null && loaded.appearance && stateRef.current.status?.isPhysical === false) {
-              void sendToPrinterWindow(loaded.appearance);
             }
 
             const urls = Object.values(loaded).filter((url): url is string => !!url);

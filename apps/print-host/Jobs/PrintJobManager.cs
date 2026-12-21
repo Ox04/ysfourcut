@@ -24,7 +24,8 @@ public sealed class PrintJobManager(
     TimeProvider clock,
     ILogger<PrintJobManager> logger,
     Ops.OpsLog? ops = null,
-    Ops.ImageArchive? archive = null) : IDisposable
+    Ops.ImageArchive? archive = null,
+    PrinterFeed? feed = null) : IDisposable
 {
     private const int MaxRememberedJobs = 32;
 
@@ -377,6 +378,8 @@ public sealed class PrintJobManager(
             job.UpdatedAtUtc = clock.GetUtcNow();
             ReleaseActiveUnlocked(job);
             Step(job);
+            // 가짜 프린터 창에 알린다(완료 상태와 같은 잠금 안에서, 창이 상태보다 먼저 보지 않게).
+            if (!job.IsPhysical) feed?.Push(job.ClientJobId);
         }
 
         WriteRecordSafely(job);

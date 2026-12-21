@@ -33,7 +33,7 @@ createRoot(rootElement).render(
       <Suspense fallback={null}>
         <DesignSystemDemo />
       </Suspense>
-    ) : window.location.hash === '#printer' ? (
+    ) : window.location.hash.startsWith('#printer') ? (
       <PrinterWindow />
     ) : (
       <App />

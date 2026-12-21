@@ -52,6 +52,11 @@ public sealed class OpsApiTests
         Assert.Equal("admin", reprint.GetProperty("origin").GetString());
         await WaitForAsync(client, newId, "rendered");
 
+        // 가짜 프린터 창은 서버 알림으로 받는다: 손님 출력과 관리자 다시 출력 모두 같은 길.
+        var feed = await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/printer/feed"));
+        Assert.Equal(2, feed.GetProperty("seq").GetInt64());
+        Assert.Equal(newId, feed.GetProperty("clientJobId").GetString());
+
         var badTarget = await client.PostAsync(
             $"/api/admin/jobs/{jobId}/reprint", PrintHostFactory.JsonBody(new { schemaVersion = 1, target = "laser" }));
         Assert.Equal(HttpStatusCode.BadRequest, badTarget.StatusCode);
@@ -98,6 +103,24 @@ public sealed class OpsApiTests
         };
         Assert.True((await PrintHostFactory.ReadJsonAsync(await client.SendAsync(delete))).GetProperty("deleted").GetInt32() >= names.Count);
         Assert.Equal(0, (await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/admin/archive"))).GetProperty("days").GetArrayLength());
+    }
+
+    [Fact]
+    public void Fake_printer_switch_survives_restart_through_config_file()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"ysf-printer-{Guid.NewGuid():N}.json");
+        try
+        {
+            new YsFourcut.Host.Printing.FakePrinterSwitch(true, file).On = true;
+            Assert.True(new YsFourcut.Host.Printing.FakePrinterSwitch(true, file).On);
+            Assert.False(new YsFourcut.Host.Printing.FakePrinterSwitch(false, file).On); // 가상 전용 호스트는 스위치 없음
+            File.WriteAllText(file, "깨짐");
+            Assert.False(new YsFourcut.Host.Printing.FakePrinterSwitch(true, file).On); // 깨지면 실물(꺼짐)으로
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Fact]
