@@ -12,6 +12,7 @@ using YsFourcut.Host.Printing.Virtual;
 using YsFourcut.Host.Profiles;
 using YsFourcut.Host.Rendering;
 using YsFourcut.Host.Security;
+using YsFourcut.Host.Remote;
 using YsFourcut.Host.Stylize;
 using YsFourcut.Host.Worker;
 
@@ -121,6 +122,9 @@ builder.Services.AddSingleton(sp => new StylizeService(
     new HttpClient { Timeout = TimeSpan.FromSeconds(180) },
     sp.GetRequiredService<ILogger<StylizeService>>()));
 
+// 94번: 리모컨 명령·부스 상태(메모리).
+builder.Services.AddSingleton<RemoteHub>();
+
 var app = builder.Build();
 
 app.UseMiddleware<ErrorHandlingMiddleware>();
@@ -150,6 +154,7 @@ app.MapBootstrapEndpoints();
 app.MapPrinterEndpoints();
 app.MapPrintJobEndpoints();
 app.MapStylizeEndpoints();
+app.MapRemoteEndpoints();
 
 app.Logger.LogInformation(
     "printerMode={PrinterMode}, 프로필 설정 파일={SettingsPath}",

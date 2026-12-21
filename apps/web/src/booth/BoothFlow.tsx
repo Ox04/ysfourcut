@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRemoteBooth } from '../remote/useRemoteBooth';
 import { DEFAULT_DITHER_METHOD, type BleedModel, type StripOrientation } from '@ysfourcut/imaging';
 import { ApiError, api } from '../api/client';
 import { describeError } from '../api/contract';
@@ -171,6 +172,12 @@ export function BoothFlow({
     capture.start();
   }, [camera, capture]);
 
+  const onDemo = useCallback(() => {
+    setSessionDate(localDateString());
+    setDemoShot(true);
+    void capture.demo();
+  }, [capture]);
+
   /** 최종 비트맵을 그대로 PNG로 내려받는다. 서버로 보내는 것과 같은 픽셀이다. */
   const download = useCallback((url: string, name: string) => {
     // 문서에 붙인 뒤 눌러야 브라우저가 확실히 저장을 시작한다.
@@ -342,6 +349,43 @@ export function BoothFlow({
     };
   }, [print.state.failure, print.state.images, print.state.isPartial, print.state.status, printPhase]);
 
+  // 94번: 리모컨(토스 프론트·PC 브라우저). 화면 버튼과 같은 조건에서만 같은 동작을 한다.
+  useRemoteBooth(
+    {
+      step,
+      cameraReady: camera.status === 'ready',
+      cut: capture.state.targetCut ?? Math.min(filled + 1, capture.slots.length),
+      cuts: demoShot ? 1 : capture.slots.length,
+      countdown: capture.state.status === 'countdown' ? capture.state.secondsLeft : null,
+      demo: demoShot,
+      printReady,
+      printing: print.isPrinting,
+      result: step === 'result' ? result.state : null,
+      message: step === 'result' ? (result.failureMessage ?? null) : (previewMessage ?? null),
+      styles: artInfo?.ready ? artInfo.styles.map(({ id, name }) => ({ id, name })) : [],
+      artStyle: activeArt,
+      artWorking: art.status === 'working',
+    },
+    {
+      start: () => step === 'start' && cleanup.status === 'idle' && onStart(),
+      demo: () => step === 'start' && cleanup.status === 'idle' && camera.status === 'ready' && onDemo(),
+      style: (id) => step === 'edit' && artInfo?.ready && setArtStyle(id && id !== 'photo' ? id : null),
+      retake: () => {
+        if (step !== 'edit') return;
+        setDemoShot(false);
+        capture.retakeAll();
+      },
+      print: () => {
+        if (step === 'edit' && printReady) submitPrint();
+        else if (step === 'result' && !print.isPrinting) onReprint();
+      },
+      home: () => {
+        if (step === 'capture') capture.cancel();
+        else if (step === 'edit' || step === 'result') void endSession();
+      },
+    },
+  );
+
   const resultNotice = print.state.status?.simulation?.injectedFault
     ? `이 작업에는 모의 오류(${print.state.status.simulation.injectedFault})가 주입돼 있었어요. 실제 장치 상태가 아니에요.`
     : reprintArmed
@@ -398,11 +442,7 @@ export function BoothFlow({
                 variant="quiet"
                 className="booth-flow__demo"
                 disabled={camera.status !== 'ready'}
-                onClick={() => {
-                  setSessionDate(localDateString());
-                  setDemoShot(true);
-                  void capture.demo();
-                }}
+                onClick={onDemo}
               >
                 데모 촬영
               </Button>

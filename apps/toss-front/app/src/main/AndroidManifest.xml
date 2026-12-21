@@ -32,6 +32,14 @@
             </intent-filter>
         </activity>
 
+        <!-- 94번: 노트북 부스 리모컨(WebView로 PC 호스트의 #remote 화면) -->
+        <activity
+            android:name=".RemoteActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale"
+            android:excludeFromRecents="true"
+            android:lockTaskMode="if_whitelisted" />
         <!-- Device Owner: 잠금 모드(Lock Task)로 알림센터·상단바·최근 앱을 막는다 -->
         <receiver
             android:name=".AdminReceiver"

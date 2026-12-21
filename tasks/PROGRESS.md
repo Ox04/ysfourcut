@@ -24,6 +24,7 @@
 | 91 | done | tasks/handoffs/91.md — 시리얼 ESC/POS 어댑터(USB Virtual COM, `GS v 0`), 호스트는 WSL + PowerShell 다리로 COM6. 작은 패턴 8dot/mm PASS·revision 검증, 네컷 3회, 전원 끔 → failed_before_submit → 재시도 출력. 감열 번짐 보정 1.8, 미리보기 실제 크기, 데모 촬영 |
 | 92 | done | tasks/handoffs/92.md — 토스 프론트 조작부(apps/toss-front, 기존 홈 앱 자리·Device Owner 유지): 기기 카메라 → 기기 안 합성(웹과 비트 동일 번짐 디더링) → adb reverse로 PC 호스트 → 실물 출력. 연결 끊김 시 수동 재시도만. |
 | 93 | done | tasks/handoffs/93.md — AI 그림체(OpenAI 이미지 편집, 관리자가 켤 때만) 5종 + 노트북 관리자 화면(#admin, 실험실에서 5종 생성·바로 출력). 웹 부스 편집 화면에서 선택. 토스 프론트 리모컨은 다음으로. |
+| 94 | partial | tasks/handoffs/94.md — 노트북 부스 리모컨(#remote, 토스 프론트 WebView). 브라우저로 찍기→출력→처음으로 확인, 기기 설치는 미확인. |
 | 99 | on_demand | 원인 불명 실패가 있을 때만 |
 
 상태는 pending / in_progress / done / partial / blocked / deferred / on_demand를 사용한다. 실제 작업을 시작하거나 끝낼 때만 갱신한다. 환경 때문에 일부 검증이 남으면 done으로 덮지 않고 partial/blocked와 정확한 사유를 적는다.

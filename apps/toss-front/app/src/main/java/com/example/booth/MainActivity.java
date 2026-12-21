@@ -263,7 +263,7 @@ public class MainActivity extends Activity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         GlyphView cam = new GlyphView(this, Ui.G_CAMERA, 0xE6FFFFFF);
         head.addView(cam, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        TextView ht = text("네 컷 촬영", 15, 0xE6FFFFFF, Ui.semibold);
+        TextView ht = text("노트북 부스 리모컨", 15, 0xE6FFFFFF, Ui.semibold);
         ht.setPadding(dp(5), 0, 0, 0);
         head.addView(ht);
         c.addView(head, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -283,7 +283,8 @@ public class MainActivity extends Activity {
         ShutterView shutter = new ShutterView(this);
         c.addView(shutter, new FrameLayout.LayoutParams(dp(78), dp(78), Gravity.END | Gravity.CENTER_VERTICAL));
 
-        Ui.pressable(c, 0.97f, this::openShoot);
+        // 94번: 촬영은 노트북 웹캠으로 한다. 이 카드는 리모컨을 연다(기기 카메라 촬영 openShoot는 남겨 둔다).
+        Ui.pressable(c, 0.97f, () -> startActivity(new android.content.Intent(this, RemoteActivity.class)));
         return c;
     }
 

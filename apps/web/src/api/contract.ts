@@ -397,6 +397,32 @@ export type StylizeEvent = {
   tokens: number | null;
 };
 
+// 94번 리모컨
+export type RemoteCommandName = 'start' | 'demo' | 'print' | 'retake' | 'home' | 'style';
+
+export type RemoteCommand = { seq: number; command: RemoteCommandName; arg: string | null; at: string };
+
+export type RemoteCommandsResponse = { last: number; commands: RemoteCommand[] };
+
+/** 부스가 리모컨에 보여 주는 상태. 사진·이미지는 넣지 않는다. */
+export type RemoteBoothState = {
+  step: 'start' | 'capture' | 'edit' | 'result';
+  cameraReady: boolean;
+  cut: number;
+  cuts: number;
+  countdown: number | null;
+  demo: boolean;
+  printReady: boolean;
+  printing: boolean;
+  result: string | null;
+  message: string | null;
+  styles: { id: string; name: string }[];
+  artStyle: string | null;
+  artWorking: boolean;
+};
+
+export type RemoteStateResponse = { boothOnline: boolean; updatedAt: string | null; state: RemoteBoothState | null };
+
 /** 실제 OpenAI 호출 누적(가짜 모델 제외). 토큰은 OpenAI 응답 usage 그대로. */
 export type StylizeUsage = {
   calls: number;

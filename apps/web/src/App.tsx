@@ -9,6 +9,7 @@ import {
   type PrintersResponse,
 } from './api/contract';
 import { AdminPanel } from './admin/AdminPanel';
+import { RemotePanel } from './remote/RemotePanel';
 import { BoothFlow } from './booth/BoothFlow';
 import { BoothPreview } from './booth/BoothPreview';
 import DevPrintCheck from './dev/DevPrintCheck';
@@ -49,9 +50,15 @@ export default function App() {
   );
   // 93번: 노트북 관리자 화면. 주소 끝에 #admin을 붙여 연다.
   const isAdminHash = () => typeof window !== 'undefined' && /(^#|&)admin(=|&|$)/.test(window.location.hash);
+  // 94번: 리모컨 화면(#remote). 토스 프론트 앱이 띄운다.
+  const isRemoteHash = () => typeof window !== 'undefined' && /(^#|&)remote(=|&|$)/.test(window.location.hash);
   const [adminView, setAdminView] = useState(isAdminHash);
+  const [remoteView, setRemoteView] = useState(isRemoteHash);
   useEffect(() => {
-    const onHashChange = () => setAdminView(isAdminHash());
+    const onHashChange = () => {
+      setAdminView(isAdminHash());
+      setRemoteView(isRemoteHash());
+    };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
@@ -121,6 +128,10 @@ export default function App() {
     },
     [load],
   );
+
+  if (state.kind === 'ready' && remoteView) {
+    return <RemotePanel />;
+  }
 
   if (state.kind === 'ready' && adminView) {
     return <AdminPanel orientation={orientation} bleed={bleed} />;
@@ -271,7 +282,7 @@ export default function App() {
             </p>
             <a
               className="btn btn--primary btn--lg"
-              href={pairingUrl(import.meta.env.DEV) + (adminView ? '?to=admin' : '')}
+              href={pairingUrl(import.meta.env.DEV) + (adminView ? '?to=admin' : remoteView ? '?to=remote' : '')}
             >
               로컬 프로그램과 연결하기
             </a>

@@ -19,6 +19,11 @@ import {
   type AdminStylizeUpdate,
   type StylizeInfoResponse,
   type StylizeResponse,
+  type RemoteBoothState,
+  type RemoteCommand,
+  type RemoteCommandName,
+  type RemoteCommandsResponse,
+  type RemoteStateResponse,
 } from './contract';
 
 /** 호스트가 구조화된 오류를 돌려준 경우. 네트워크 실패와 구분한다. */
@@ -58,6 +63,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(response.status, await readErrorDetail(response));
   }
 
+  if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
@@ -127,6 +133,22 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, ...body }),
     }),
+
+  remoteSend: (command: RemoteCommandName, arg?: string | null) =>
+    request<RemoteCommand>('/api/remote/commands', {
+      method: 'POST',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, command, arg: arg ?? null }),
+    }),
+
+  remoteCommands: (after: number) => request<RemoteCommandsResponse>(`/api/remote/commands?after=${after}`),
+
+  remotePutState: (state: RemoteBoothState) =>
+    request<void>('/api/remote/state', {
+      method: 'PUT',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, state }),
+    }),
+
+  remoteState: () => request<RemoteStateResponse>('/api/remote/state'),
 
   resetAdminUsage: () =>
     request<AdminStatusResponse>('/api/admin/usage', {

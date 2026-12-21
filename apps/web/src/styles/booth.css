@@ -1286,3 +1286,183 @@
   max-width: 480px;
   margin: 12px 0;
 }
+
+/* 94번 리모컨(#remote). iOS 시스템 색·둥근 버튼·눌림 반동. 토스 프론트 세로(800×1280)에 맞춘다. */
+.remote {
+  min-height: 100vh;
+  padding: 28px 20px 40px;
+  background: #f2f2f7;
+  color: #1c1c1e;
+  font-family: -apple-system, 'SF Pro Display', 'Pretendard', 'Apple SD Gothic Neo', system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+.remote__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  color: #6c6c70;
+  margin-bottom: 18px;
+}
+.remote__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #c7c7cc;
+}
+.remote__dot--on {
+  background: #34c759;
+}
+.remote__card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 28px 22px;
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  animation: remote-rise 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+}
+.remote__card--center {
+  align-items: center;
+  text-align: center;
+}
+@keyframes remote-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.98);
+  }
+}
+.remote__title {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.remote__sub {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.45;
+  color: #6c6c70;
+}
+.remote__label {
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #8e8e93;
+  text-transform: uppercase;
+}
+.remote__error {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #ffe5e3;
+  color: #c4261d;
+  font-size: 15px;
+}
+.remote__btn {
+  width: 100%;
+  min-height: 64px;
+  border: 0;
+  border-radius: 16px;
+  font: inherit;
+  font-size: 20px;
+  font-weight: 600;
+  transition:
+    transform 0.18s cubic-bezier(0.3, 1.6, 0.5, 1),
+    opacity 0.2s;
+}
+.remote__btn:active {
+  transform: scale(0.96);
+}
+.remote__btn:disabled {
+  opacity: 0.35;
+}
+.remote__btn--primary {
+  background: #007aff;
+  color: #fff;
+}
+.remote__btn--plain {
+  background: #e9e9ee;
+  color: #007aff;
+}
+.remote__btn--danger {
+  background: #e9e9ee;
+  color: #ff3b30;
+}
+.remote__btn--sent {
+  animation: remote-sent 0.5s ease;
+}
+@keyframes remote-sent {
+  40% {
+    transform: scale(0.95);
+    filter: brightness(1.15);
+  }
+}
+.remote__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.remote__chip {
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: #e9e9ee;
+  color: #1c1c1e;
+  font: inherit;
+  font-size: 16px;
+  transition: transform 0.18s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.remote__chip:active {
+  transform: scale(0.94);
+}
+.remote__chip--on {
+  background: #1c1c1e;
+  color: #fff;
+}
+.remote__chip:disabled {
+  opacity: 0.5;
+}
+.remote__count {
+  font-size: 160px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  animation: remote-pop 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+@keyframes remote-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+.remote__badge {
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: #e9e9ee;
+  color: #8e8e93;
+  font-size: 44px;
+  font-weight: 700;
+  animation: remote-pop 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.remote__badge--ok {
+  background: #34c759;
+  color: #fff;
+}
+.remote__badge--bad {
+  background: #ff3b30;
+  color: #fff;
+}
+@media (prefers-reduced-motion: reduce) {
+  .remote__card,
+  .remote__count,
+  .remote__badge,
+  .remote__btn--sent {
+    animation: none;
+  }
+}
