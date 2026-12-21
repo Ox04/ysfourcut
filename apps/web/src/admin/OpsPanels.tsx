@@ -14,6 +14,7 @@ import type {
 } from '../api/contract';
 import { Button } from '../ui/Button';
 import { StatusBadge, TicketPanel, type BadgeTone } from '../ui/parts';
+import { showAdminJobOnPrinter } from './printerChannel';
 
 // 95번: 관리자 운영 패널. 부스 제어 · 출력 작업(상세·복구) · 운영 로그 · 세션 · 상황별 대처.
 // 서버가 알려 준 것만 보여 주고, 복구는 관리자가 누를 때만 한다(자동 재출력 없음).
@@ -259,6 +260,7 @@ function JobDetail({ job, onChanged, onShowLogs }: { job: AdminJobDetail; onChan
     try {
       const next = await api.adminReprint(job.clientJobId, target);
       setMessage(`새 작업 ${next.clientJobId.slice(0, 8)}을 접수했어요.`);
+      void showAdminJobOnPrinter(next.clientJobId);
       onChanged();
     } catch (e) {
       setMessage(errorText(e, '다시 출력하지 못했어요.'));
@@ -568,6 +570,7 @@ export function ArchivePanel() {
     try {
       const job = await api.archiveReprint(shownDay, name, target);
       setMessage(`새 작업 ${job.clientJobId.slice(0, 8)}을 접수했어요. 출력 작업 목록에서 확인하세요.`);
+      void showAdminJobOnPrinter(job.clientJobId);
     } catch (e) {
       setMessage(errorText(e, '다시 출력하지 못했어요.'));
     }

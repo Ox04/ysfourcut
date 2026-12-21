@@ -9,6 +9,7 @@ import { composeStrip, type ComposedStrip } from '../compose/stripComposer';
 import { Button } from '../ui/Button';
 import { StatusBadge, TicketPanel, type BadgeTone } from '../ui/parts';
 import { ArchiveImage } from './OpsPanels';
+import { showAdminJobOnPrinter } from './printerChannel';
 
 // 95번: 손님 한 회차를 촬영 → 컷별 AI → 합성 → 출력 순서로 보여 주고, 실패한 단계만 관리자가 다시 한다.
 // AI 다시 = 서버가 보관함의 그 컷 사진으로 다시 변환(유료 1회). 합성·출력 다시 = 이 관리자 화면이 부스와 같은
@@ -405,7 +406,8 @@ function Recompose({
         jobId: clientJobId,
         byAdmin: true,
       });
-      setMessage(`출력 작업 ${clientJobId.slice(0, 8)}을 접수했어요.`);
+      setMessage(`출력 작업 ${clientJobId.slice(0, 8)}을 접수했어요.${toPaper ? '' : ' 가짜 프린터 창에 나와요.'}`);
+      void showAdminJobOnPrinter(clientJobId);
       onPrinted();
     } catch (e) {
       setMessage(errorText(e, '출력을 접수하지 못했어요.'));
@@ -487,6 +489,7 @@ function PrintRow({
         jobId: job.clientJobId,
         byAdmin: true,
       });
+      void showAdminJobOnPrinter(job.clientJobId);
       onChanged();
     } catch (e) {
       setMessage(errorText(e, '다시 출력하지 못했어요.'));
