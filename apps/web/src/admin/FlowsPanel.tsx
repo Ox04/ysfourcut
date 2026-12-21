@@ -149,24 +149,37 @@ function FlowDetail({
     .map(Number)
     .sort((a, b) => a - b);
   const cutCount = settings?.cutCount ?? cutNumbers.length;
+  // 기본 그림체는 실제 있는 것 중에서만(예전 회차가 쓴 값이 지금 없는 그림체일 수 있다).
+  const known = (id: string | null | undefined) => (id && styles.some((s) => s.id === id) ? id : null);
   const [style, setStyle] = useState(
-    settings?.artStyle ?? Object.values(flow.cuts).find((c) => c.aiStyle)?.aiStyle ?? styles[0]?.id ?? '',
+    known(settings?.artStyle) ?? known(Object.values(flow.cuts).find((c) => c.aiStyle)?.aiStyle) ?? styles[0]?.id ?? '',
   );
-  const [busyCut, setBusyCut] = useState<number | null>(null);
+  const [cutErrors, setCutErrors] = useState<Record<number, string>>({});
+  const [busyCuts, setBusyCuts] = useState<ReadonlySet<number>>(new Set());
   const [message, setMessage] = useState<string | null>(null);
 
-  const redoAi = async (cut: number) => {
-    if (!window.confirm(`${cut}컷을 '${style}' 그림체로 다시 변환할까요? (OpenAI 유료 1회)`)) return;
-    setBusyCut(cut);
-    try {
-      await api.adminFlowStylize(flow.id, cut, style);
-      setMessage(`${cut}컷 AI를 다시 만들었어요.`);
-    } catch (e) {
-      setMessage(errorText(e, 'AI를 다시 만들지 못했어요.'));
-    } finally {
-      setBusyCut(null);
-      onChanged();
-    }
+  // 확인은 한 번, 여러 컷은 동시에. 누른 컷은 결과가 올 때까지 스피너와 경과 시간을 보여 준다.
+  const redoAi = async (cuts: number[]) => {
+    const what = cuts.length === 1 ? `${cuts[0]}컷을` : `${cuts.length}개 컷을`;
+    if (!window.confirm(`${what} '${style}' 그림체로 다시 변환할까요? (OpenAI 유료 ${cuts.length}회)`)) return;
+    setBusyCuts((s) => new Set([...s, ...cuts]));
+    setCutErrors((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !cuts.includes(Number(k)))));
+    onChanged();
+    const results = await Promise.all(
+      cuts.map((cut) =>
+        api.adminFlowStylize(flow.id, cut, style).then(
+          () => `${cut}컷 완료`,
+          (e: unknown) => {
+            const reason = errorText(e, '다시 만들지 못했어요.');
+            setCutErrors((m) => ({ ...m, [cut]: reason }));
+            return `${cut}컷 실패: ${reason}`;
+          },
+        ),
+      ),
+    );
+    setBusyCuts((s) => new Set([...s].filter((n) => !cuts.includes(n))));
+    setMessage(results.join(' · '));
+    onChanged();
   };
 
   const failedCuts = cutNumbers.filter((n) => n <= cutCount && flow.cuts[n].aiStatus === 'error');
@@ -186,10 +199,8 @@ function FlowDetail({
         {failedCuts.length > 0 && (
           <Button
             variant="primary"
-            disabled={busyCut !== null}
-            onClick={() => void (async () => {
-              for (const n of failedCuts) await redoAi(n);
-            })()}
+            disabled={failedCuts.some((n) => busyCuts.has(n))}
+            onClick={() => void redoAi(failedCuts)}
           >
             실패한 컷 {failedCuts.length}개 AI 다시
           </Button>
@@ -197,7 +208,7 @@ function FlowDetail({
       </div>
       <div className="flows__cuts">
         {cutNumbers.map((n) => (
-          <CutCard key={n} n={n} cut={flow.cuts[n]} used={n <= cutCount} busy={busyCut === n} onRedo={() => void redoAi(n)} />
+          <CutCard key={n} n={n} cut={flow.cuts[n]} used={n <= cutCount} busy={busyCuts.has(n)} requestError={cutErrors[n]} onRedo={() => void redoAi([n])} />
         ))}
       </div>
       {message && <p className="admin__hint">{message}</p>}
@@ -234,7 +245,41 @@ function FlowDetail({
   );
 }
 
-function CutCard({ n, cut, used, busy, onRedo }: { n: number; cut: FlowCut; used: boolean; busy: boolean; onRedo: () => void }) {
+/** 붙은 순간부터 초를 센다. 진행 중 표시가 사라지면 같이 사라진다. */
+function Working({ label }: { label: string }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <div className="flows__working" role="status">
+      <span className="flows__spinner" aria-hidden="true" />
+      <span>
+        {label} {seconds}초
+      </span>
+      <span className="admin__hint">보통 15~30초</span>
+    </div>
+  );
+}
+
+function CutCard({
+  n,
+  cut,
+  used,
+  busy,
+  requestError,
+  onRedo,
+}: {
+  n: number;
+  cut: FlowCut;
+  used: boolean;
+  busy: boolean;
+  requestError?: string;
+  onRedo: () => void;
+}) {
+  // 이 화면에서 눌렀거나(busy), 다른 화면(부스)에서 진행 중이면(working) 스피너.
+  const working = busy || cut.aiStatus === 'working';
   return (
     <figure className={`flows__cut${used ? '' : ' flows__cut--unused'}`}>
       <figcaption>
@@ -243,11 +288,13 @@ function CutCard({ n, cut, used, busy, onRedo }: { n: number; cut: FlowCut; used
       </figcaption>
       <div className="flows__pair">
         {cut.photo ? <ArchiveImage url={archivePath(cut.photo)} alt={`${n}컷 원본`} /> : <div className="admin__archive-bitmap">원본 없음</div>}
-        {cut.aiOut && cut.aiStatus !== 'error' ? (
+        {working ? (
+          <Working label="그리는 중" />
+        ) : cut.aiOut && cut.aiStatus !== 'error' ? (
           <ArchiveImage url={archivePath(cut.aiOut)} alt={`${n}컷 AI`} />
         ) : (
           <div className={`admin__archive-bitmap${cut.aiStatus === 'error' ? ' flows__fail' : ''}`}>
-            {cut.aiStatus === 'working' ? '변환 중…' : cut.aiStatus === 'error' ? 'AI 실패' : 'AI 없음'}
+            {cut.aiStatus === 'error' ? 'AI 실패' : 'AI 없음'}
           </div>
         )}
       </div>
@@ -256,9 +303,10 @@ function CutCard({ n, cut, used, busy, onRedo }: { n: number; cut: FlowCut; used
           ? `${cut.aiStyle} · ${cut.aiStatus}${cut.aiSeconds != null ? ` · ${cut.aiSeconds}초` : ''} · ${cut.aiTries}번째${cut.aiByAdmin ? ' (관리자)' : ''}`
           : ''}
       </p>
-      {cut.aiError && <p className="admin__bad">{cut.aiError}</p>}
-      <button className="admin__link" disabled={busy || !cut.photo} onClick={onRedo}>
-        {busy ? '변환 중…' : '이 컷 AI 다시'}
+      {cut.aiError && !working && <p className="admin__bad">{cut.aiError}</p>}
+      {requestError && !working && <p className="admin__bad">다시 하기 거부: {requestError}</p>}
+      <button className="admin__link" disabled={working || !cut.photo} onClick={onRedo}>
+        {working ? '변환 중…' : '이 컷 AI 다시'}
       </button>
     </figure>
   );

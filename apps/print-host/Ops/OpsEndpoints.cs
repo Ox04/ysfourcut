@@ -157,9 +157,14 @@ public static class OpsEndpoints
             var styleId = request.StyleId ?? c.AiStyle;
             var source = c.AiIn ?? c.Photo;
             var photo = source is null ? null : archive.Read(source.Day, source.Name);
-            if (photo is null || styleId is null || Stylize.StylizeService.Presets.All(p => p.Id != styleId))
+            if (styleId is null || Stylize.StylizeService.Presets.All(p => p.Id != styleId))
             {
-                return ApiResults.Error(409, ErrorCodes.ArtifactNotFound, "보관함에 이 컷 사진이 없거나 그림체가 올바르지 않아요.");
+                return ApiResults.Error(400, ErrorCodes.ValidationFailed, $"'{styleId}'는 없는 그림체예요. 그림체를 골라 주세요.");
+            }
+
+            if (photo is null)
+            {
+                return ApiResults.Error(409, ErrorCodes.ArtifactNotFound, "보관함에 이 컷 사진이 없어요(지웠거나 저장 실패).");
             }
 
             try
