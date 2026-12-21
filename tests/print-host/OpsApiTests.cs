@@ -100,6 +100,45 @@ public sealed class OpsApiTests
         Assert.Equal(0, (await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/admin/archive"))).GetProperty("days").GetArrayLength());
     }
 
+    [Fact]
+    public async Task Flow_ties_shot_ai_compose_and_print_and_admin_can_redo_one_cut()
+    {
+        using var factory = new PrintHostFactory { StylizeProvider = "fake" };
+        using var client = factory.CreateApiClient();
+        await PrintHostFactory.AuthenticateAsync(client);
+        await client.PutAsync("/api/admin/stylize", PrintHostFactory.JsonBody(new { schemaVersion = 1, enabled = true }));
+
+        var flow = "page1234-1";
+        var jpeg = Convert.ToBase64String(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3 });
+        await client.PostAsync("/api/ops/photo", PrintHostFactory.JsonBody(new { schemaVersion = 1, label = "cut-1", imageBase64 = jpeg, flowId = flow, cut = 1 }));
+        var ai = await client.PostAsync("/api/stylize", PrintHostFactory.JsonBody(new { schemaVersion = 1, styleId = "mascot", imageBase64 = jpeg, flowId = flow, cut = 1 }));
+        Assert.Equal(HttpStatusCode.OK, ai.StatusCode);
+
+        var jobId = Guid.NewGuid().ToString();
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/api/flows/{flow}/report", PrintHostFactory.JsonBody(
+            new { schemaVersion = 1, step = "compose", status = "ok", settings = new { frame = "classic", artStyle = "mascot" } }))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/api/flows/{flow}/report", PrintHostFactory.JsonBody(
+            new { schemaVersion = 1, step = "print", status = "info", jobId }))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync($"/api/flows/{flow}/report", PrintHostFactory.JsonBody(
+            new { schemaVersion = 1, step = "hack", status = "ok" }))).StatusCode);
+
+        var redo = await client.PostAsync($"/api/admin/flows/{flow}/cuts/1/stylize", PrintHostFactory.JsonBody(new { schemaVersion = 1, styleId = "pixel" }));
+        Assert.Equal(HttpStatusCode.OK, redo.StatusCode);
+
+        var view = (await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/admin/flows")))[0];
+        var f = view.GetProperty("flow");
+        var cut = f.GetProperty("cuts").GetProperty("1");
+        Assert.Equal(flow, f.GetProperty("id").GetString());
+        Assert.NotNull(cut.GetProperty("photo").GetProperty("name").GetString());
+        Assert.Equal("ok", cut.GetProperty("aiStatus").GetString());
+        Assert.Equal("pixel", cut.GetProperty("aiStyle").GetString());
+        Assert.Equal(2, cut.GetProperty("aiTries").GetInt32());
+        Assert.True(cut.GetProperty("aiByAdmin").GetBoolean());
+        Assert.Equal("ok", f.GetProperty("composeStatus").GetString());
+        Assert.Equal("mascot", f.GetProperty("composeSettings").GetProperty("artStyle").GetString());
+        Assert.Equal(jobId, view.GetProperty("prints")[0].GetProperty("jobId").GetString());
+    }
+
     private static async Task<JsonElement> WaitForAsync(HttpClient client, string jobId, string state)
     {
         for (var i = 0; i < 200; i++)

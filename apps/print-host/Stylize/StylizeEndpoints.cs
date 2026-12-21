@@ -12,7 +12,7 @@ public sealed record StyleView(string Id, string Name, string Summary);
 
 public sealed record StylizeInfoResponse(int SchemaVersion, bool Enabled, bool Ready, IReadOnlyList<StyleView> Styles);
 
-public sealed record StylizeRequest(int SchemaVersion, string? StyleId, string? ImageBase64);
+public sealed record StylizeRequest(int SchemaVersion, string? StyleId, string? ImageBase64, string? FlowId = null, int? Cut = null);
 
 public sealed record StylizeResponse(int SchemaVersion, string StyleId, string MimeType, string ImageBase64);
 
@@ -65,7 +65,7 @@ public static class StylizeEndpoints
             service.Settings.Enabled && service.KeyPresent,
             [.. StylizeService.Presets.Select(p => new StyleView(p.Id, p.Name, p.Summary))]))).RequireLocalSession();
 
-        app.MapPost("/api/stylize", async (StylizeRequest? request, StylizeService service, HttpContext context, ImageArchive archive, CancellationToken ct) =>
+        app.MapPost("/api/stylize", async (StylizeRequest? request, StylizeService service, HttpContext context, ImageArchive archive, FlowStore flows, CancellationToken ct) =>
         {
             if (request is null || request.SchemaVersion != ApiSchema.Version)
             {
@@ -87,12 +87,10 @@ public static class StylizeEndpoints
                 return ApiResults.Error(400, ErrorCodes.ValidationFailed, "styleId와 JPEG 사진(700KB 이하)이 필요합니다.");
             }
 
-            var session = context.GetLocalSession().SessionId;
-            archive.Save(session, null, $"ai-{request.StyleId}-in.jpg", photo);
             try
             {
-                var (image, mime) = await service.StylizeAsync(photo, request.StyleId, ct);
-                archive.Save(session, null, $"ai-{request.StyleId}-out.{(mime == "image/jpeg" ? "jpg" : "png")}", image);
+                var (image, mime) = await FlowStylize.RunAsync(service, archive, flows, context.GetLocalSession().SessionId,
+                    request.FlowId, request.Cut, request.StyleId, photo, byAdmin: false, ct);
                 return Results.Ok(new StylizeResponse(ApiSchema.Version, request.StyleId, mime, Convert.ToBase64String(image)));
             }
             catch (StylizeException ex)

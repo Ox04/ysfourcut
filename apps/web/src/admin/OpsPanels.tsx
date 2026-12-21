@@ -155,7 +155,7 @@ export function JobsPanel({ onShowLogs }: { onShowLogs: (jobId: string) => void 
   const [open, setOpen] = useState<string | null>(null);
 
   return (
-    <TicketPanel title="출력 작업 (이번 실행, 최근 32건)">
+    <TicketPanel title="출력 작업 낱개 (테스트 인쇄 포함, 이번 실행 최근 32건)">
       {error && <p className="admin__bad">{error}</p>}
       {!data || data.length === 0 ? (
         <p className="admin__hint">이번 실행에서는 아직 없어요.</p>
@@ -643,7 +643,7 @@ export function ArchivePanel() {
 }
 
 /** 보관함 이미지는 헤더가 필요한 API라서 Blob URL로 받아 보여 준다. */
-function ArchiveImage({ url, alt }: { url: string; alt: string }) {
+export function ArchiveImage({ url, alt }: { url: string; alt: string }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;

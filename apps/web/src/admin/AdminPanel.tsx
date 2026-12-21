@@ -13,6 +13,7 @@ import { useStripComposition } from '../compose/useStripComposition';
 import { stylizeErrorMessage, stylizePhoto } from '../compose/useStylizedPhotos';
 import { usePrintJob } from '../print/usePrintJob';
 import { openPrinterWindow } from './printerChannel';
+import { FlowsPanel } from './FlowsPanel';
 import { ArchivePanel, BoothControlPanel, JobsPanel, LogPanel, PlaybookPanel, SessionsPanel } from './OpsPanels';
 import { Button } from '../ui/Button';
 import { StatusBadge, TicketPanel } from '../ui/parts';
@@ -96,12 +97,13 @@ export function AdminPanel({ orientation, bleed }: { orientation: StripOrientati
       )}
 
       {/* 95번: 운영 — 부스 제어·출력 작업(복구)·로그를 맨 위에 둔다. */}
+      <FlowsPanel styles={status?.styles ?? []} fakePrinter={status?.fakePrinter ?? false} />
       <div className="admin__grid">
         <BoothControlPanel />
         <SessionsPanel />
       </div>
-      <JobsPanel onShowLogs={setLogJob} />
       <LogPanel jobFilter={logJob} onClearJob={() => setLogJob(null)} />
+      <JobsPanel onShowLogs={setLogJob} />
       <ArchivePanel />
 
       <div className="admin__grid">

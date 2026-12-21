@@ -31,6 +31,9 @@ import {
   type ReprintTarget,
   type ArchiveDay,
   type ArchiveFile,
+  type AdminFlowView,
+  type FlowReport,
+  type FlowTag,
 } from './contract';
 
 /** 호스트가 구조화된 오류를 돌려준 경우. 네트워크 실패와 구분한다. */
@@ -126,11 +129,25 @@ export const api = {
   stylizeInfo: () => request<StylizeInfoResponse>('/api/stylize'),
 
   /** 사진 한 장(JPEG base64)을 그림체로 바꾼다. 호스트가 OpenAI로 보낸다. */
-  stylize: (styleId: string, imageBase64: string, signal?: AbortSignal) =>
+  stylize: (styleId: string, imageBase64: string, signal?: AbortSignal, flow?: FlowTag) =>
     request<StylizeResponse>('/api/stylize', {
       method: 'POST',
-      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, styleId, imageBase64 }),
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, styleId, imageBase64, ...flow }),
       signal,
+    }),
+
+  flowReport: (flowId: string, report: FlowReport) =>
+    request<void>(`/api/flows/${encodeURIComponent(flowId)}/report`, {
+      method: 'POST',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, ...report }),
+    }),
+
+  adminFlows: () => request<AdminFlowView[]>('/api/admin/flows?limit=40'),
+
+  adminFlowStylize: (flowId: string, cut: number, styleId: string) =>
+    request<unknown>(`/api/admin/flows/${encodeURIComponent(flowId)}/cuts/${cut}/stylize`, {
+      method: 'POST',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, styleId }),
     }),
 
   adminStatus: () => request<AdminStatusResponse>('/api/admin/status'),
@@ -149,10 +166,10 @@ export const api = {
 
   adminJobs: () => request<AdminJobDetail[]>('/api/admin/jobs'),
 
-  uploadPhoto: (label: string, imageBase64: string) =>
+  uploadPhoto: (label: string, imageBase64: string, flow?: FlowTag) =>
     request<void>('/api/ops/photo', {
       method: 'POST',
-      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, label, imageBase64 }),
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, label, imageBase64, ...flow }),
     }),
 
   archiveDays: () => request<{ root: string | null; days: ArchiveDay[] }>('/api/admin/archive'),
@@ -301,4 +318,19 @@ export function opsLog(level: OpsLevel, area: string, message: string, detail?: 
       detail: detail?.slice(0, 1500),
     }),
   }).catch(() => undefined);
+}
+
+/** 보관함 파일을 Blob URL로(관리자 화면). 쓰고 나면 revoke한다. */
+export async function fetchArchiveUrl(day: string, name: string): Promise<string> {
+  const response = await fetch(`/api/admin/archive/${encodeURIComponent(day)}/${encodeURIComponent(name)}`, {
+    credentials: 'same-origin',
+    headers: { [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE },
+  });
+  if (!response.ok) throw new ApiError(response.status, await readErrorDetail(response));
+  return URL.createObjectURL(await response.blob());
+}
+
+/** 회차 보고는 실패해도 손님 흐름을 막지 않는다. */
+export function flowReport(flowId: string, report: FlowReport) {
+  void api.flowReport(flowId, report).catch(() => undefined);
 }

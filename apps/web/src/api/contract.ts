@@ -443,6 +443,65 @@ export type ReprintTarget = 'current' | 'physical' | 'virtual';
 
 export type ArchiveDay = { day: string; files: number; bytes: number };
 
+// 95번 손님 회차(촬영 → 컷별 AI → 합성 → 출력)
+export type FlowTag = { flowId: string; cut?: number };
+
+export type FlowReport = {
+  step: 'start' | 'compose' | 'print' | 'end';
+  status: 'ok' | 'error' | 'info';
+  message?: string;
+  settings?: FlowComposeSettings;
+  jobId?: string;
+  byAdmin?: boolean;
+};
+
+/** 부스가 합성에 쓴 값. 관리자가 같은 값으로 다시 합성한다. */
+export type FlowComposeSettings = {
+  frame: string;
+  orientation: string;
+  brightness: number;
+  contrast: number;
+  caption: string;
+  dither: string;
+  sessionDate: string;
+  bleed: unknown;
+  artStyle: string | null;
+  cutCount: number;
+};
+
+export type FlowImage = { day: string; name: string };
+
+export type FlowCut = {
+  photo: FlowImage | null;
+  aiIn: FlowImage | null;
+  aiOut: FlowImage | null;
+  aiStyle: string | null;
+  aiStatus: 'working' | 'ok' | 'error' | null;
+  aiError: string | null;
+  aiSeconds: number | null;
+  aiTries: number;
+  aiByAdmin: boolean;
+};
+
+export type FlowRecord = {
+  id: string;
+  day: string;
+  createdAt: string;
+  updatedAt: string;
+  session: string | null;
+  cuts: Record<string, FlowCut>;
+  composeSettings: FlowComposeSettings | null;
+  composeStatus: 'ok' | 'error' | 'info' | null;
+  composeError: string | null;
+  prints: { jobId: string; at: string; byAdmin: boolean }[];
+  events: { at: string; step: string; level: OpsLevel; text: string; byAdmin: boolean }[];
+};
+
+export type AdminFlowView = {
+  flow: FlowRecord;
+  prints: { jobId: string; at: string; byAdmin: boolean; state: PrintJobState | null; failureMessage: string | null; canReprint: boolean }[];
+};
+
 export type ArchiveFile = { name: string; bytes: number; at: string };
 
 // 94번 리모컨

@@ -134,6 +134,8 @@ builder.Services.AddSingleton(sp => new ImageArchive(
     sp.GetRequiredService<TimeProvider>(),
     sp.GetRequiredService<OpsLog>()));
 
+builder.Services.AddSingleton<FlowStore>();
+
 // 94번: 리모컨 명령·부스 상태(메모리).
 builder.Services.AddSingleton<RemoteHub>();
 

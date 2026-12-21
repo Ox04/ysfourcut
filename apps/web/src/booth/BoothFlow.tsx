@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRemoteBooth } from '../remote/useRemoteBooth';
 import { DEFAULT_DITHER_METHOD, type BleedModel, type StripOrientation } from '@ysfourcut/imaging';
-import { ApiError, api, opsLog } from '../api/client';
+import { ApiError, api, flowReport, opsLog } from '../api/client';
 import { describeError } from '../api/contract';
 import { CameraPreview } from '../camera/CameraPreview';
 import { useCamera } from '../camera/useCamera';
@@ -48,6 +48,10 @@ type CleanupState = {
   status: 'idle' | 'running' | 'blocked';
   message: string | null;
 };
+
+
+/** 이 부스 화면(페이지)을 구분하는 짧은 번호. 회차 번호의 앞부분. */
+const PAGE_ID = crypto.randomUUID().slice(0, 8);
 
 export function BoothFlow({
   hostInstanceId = null,
@@ -115,7 +119,9 @@ export function BoothFlow({
     void api.stylizeInfo().then(setArtInfo, () => setArtInfo(null));
   }, [step, deviceRevision]);
   const activeArt = artInfo?.ready ? artStyle : null;
-  const art = useStylizedPhotos(shotUrls, activeArt, artRetry);
+  // 95번: 손님 한 회차 번호. 이 화면(페이지) 번호 + 촬영 세션 번호. 관리자 회차 화면이 이걸로 묶는다.
+  const flowId = `${PAGE_ID}-${capture.state.sessionId}`;
+  const art = useStylizedPhotos(shotUrls, activeArt, artRetry, flowId);
 
   // 프로필이 바뀌면 원본에서 다시 합성한다(합성 결과를 늘리거나 줄이지 않는다).
   const strip = useStripComposition({
@@ -212,13 +218,33 @@ export function BoothFlow({
     if (!composition || !paper || strip.isComposing) return;
 
     setReprintArmed(false);
+    const clientJobId = crypto.randomUUID();
+    // 95번: 합성에 쓴 값과 출력 작업 번호를 회차에 남긴다(관리자가 같은 값으로 다시 합성·출력).
+    flowReport(flowId, {
+      step: 'compose',
+      status: 'ok',
+      message: `합성 완료${activeArt ? ` (그림체 ${activeArt})` : ' (사진 그대로)'}`,
+      settings: {
+        frame: settings.frame,
+        orientation,
+        brightness: settings.brightness,
+        contrast: settings.contrast,
+        caption: settings.caption,
+        dither: settings.dither,
+        sessionDate,
+        bleed: physicalBleed,
+        artStyle: activeArt,
+        cutCount: shotUrls.length,
+      },
+    });
+    flowReport(flowId, { step: 'print', status: 'info', message: `출력 접수 ${clientJobId.slice(0, 8)}`, jobId: clientJobId });
     print.start({
-      clientJobId: crypto.randomUUID(),
+      clientJobId,
       profileId: paper.profileId,
       profileRevision: paper.revision,
       bitmap: toPrintJobBitmap(composition.bitmap),
     });
-  }, [print, printer.paper, strip.composition, strip.isComposing]);
+  }, [print, printer.paper, strip.composition, strip.isComposing, flowId, activeArt, settings, orientation, sessionDate, physicalBleed, shotUrls.length]);
 
   /**
    * 확정된 실패 뒤의 재시도, 또는 완료 뒤의 명시적 다시 출력.
@@ -363,12 +389,16 @@ export function BoothFlow({
   }, [artError, activeArt]);
   const composeError = strip.error?.message ?? null;
   useEffect(() => {
-    if (composeError) opsLog('error', 'compose', `합성 오류: ${composeError}`);
-  }, [composeError]);
+    if (!composeError) return;
+    opsLog('error', 'compose', `합성 오류: ${composeError}`);
+    flowReport(flowId, { step: 'compose', status: 'error', message: `합성 오류: ${composeError}` });
+  }, [composeError, flowId]);
   const printFailure = print.state.failure ? describeError(print.state.failure) : null;
   useEffect(() => {
-    if (printFailure) opsLog('warn', 'print', `손님 화면 출력 실패 표시: ${printFailure}`);
-  }, [printFailure]);
+    if (!printFailure) return;
+    opsLog('warn', 'print', `손님 화면 출력 실패 표시: ${printFailure}`);
+    flowReport(flowId, { step: 'print', status: 'error', message: `출력 실패: ${printFailure}` });
+  }, [printFailure, flowId]);
   const printerError = printer.error ?? null;
   useEffect(() => {
     if (printerError) opsLog('warn', 'printer', `프린터 설정 읽기 실패: ${printerError}`);
@@ -382,10 +412,10 @@ export function BoothFlow({
       if (!url || uploadedRef.current.has(url)) return;
       uploadedRef.current.add(url);
       photoToJpegBase64(url, 1280)
-        .then((base64) => api.uploadPhoto(`cut-${index + 1}`, base64))
+        .then((base64) => api.uploadPhoto(`cut-${index + 1}`, base64, { flowId, cut: index + 1 }))
         .catch((e: unknown) => opsLog('warn', 'archive', `컷 ${index + 1} 원본을 보관함에 못 보냈어요`, String(e)));
     });
-  }, [capture.slots]);
+  }, [capture.slots, flowId]);
 
   // 94번: 리모컨(토스 프론트·PC 브라우저). 화면 버튼과 같은 조건에서만 같은 동작을 한다.
   useRemoteBooth(

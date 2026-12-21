@@ -40,7 +40,16 @@ public sealed record AdminReprintRequest(int SchemaVersion, string? Target);
 
 public sealed record AdminNoteRequest(int SchemaVersion, string? Note);
 
-public sealed record PhotoUploadRequest(int SchemaVersion, string? Label, string? ImageBase64);
+public sealed record PhotoUploadRequest(int SchemaVersion, string? Label, string? ImageBase64, string? FlowId = null, int? Cut = null);
+
+public sealed record FlowReportRequest(
+    int SchemaVersion, string? Step, string? Status, string? Message, System.Text.Json.JsonElement? Settings, string? JobId, bool ByAdmin = false);
+
+public sealed record AdminFlowStylizeRequest(int SchemaVersion, string? StyleId);
+
+public sealed record FlowPrintView(string JobId, DateTimeOffset At, bool ByAdmin, string? State, string? FailureMessage, bool CanReprint);
+
+public sealed record AdminFlowView(FlowRecord Flow, IReadOnlyList<FlowPrintView> Prints);
 
 public sealed record ArchiveDeleteRequest(int SchemaVersion, string? Day, string? Name);
 
@@ -66,7 +75,7 @@ public static class OpsEndpoints
         }).RequireLocalSession();
 
         // 손님 화면이 찍은 원본 컷(JPEG). 운영자 요청으로 보관함에 남긴다.
-        app.MapPost("/api/ops/photo", (PhotoUploadRequest? request, HttpContext context, ImageArchive archive) =>
+        app.MapPost("/api/ops/photo", (PhotoUploadRequest? request, HttpContext context, ImageArchive archive, FlowStore flows) =>
         {
             byte[] photo;
             try
@@ -84,8 +93,84 @@ public static class OpsEndpoints
                 return ApiResults.Error(400, ErrorCodes.ValidationFailed, "700KB 이하 JPEG 사진이 필요합니다.");
             }
 
-            archive.Save(context.GetLocalSession().SessionId, null, $"{request.Label ?? "photo"}.jpg", photo);
+            var session = context.GetLocalSession().SessionId;
+            var saved = archive.Save(session, null, $"{request.Label ?? "photo"}.jpg", photo);
+            if (FlowStore.IsValidId(request.FlowId) && request.Cut is >= 1 and <= 8 && saved is { } s)
+            {
+                flows.Update(request.FlowId!, session, f => flows.Cut(f, request.Cut.Value).Photo = new FlowImage(s.Day, s.Name),
+                    "shot", OpsLevels.Info, $"{request.Cut}컷 촬영");
+            }
+
             return Results.NoContent();
+        }).RequireLocalSession();
+
+        // 부스(또는 관리자 재합성)가 합성·출력 단계를 알린다.
+        app.MapPost("/api/flows/{id}/report", (string id, FlowReportRequest? request, HttpContext context, FlowStore flows) =>
+        {
+            if (!FlowStore.IsValidId(id) || request?.SchemaVersion != ApiSchema.Version
+                || request.Step is not ("start" or "compose" or "print" or "end")
+                || request.Status is not ("ok" or "error" or "info")
+                || (request.Message?.Length ?? 0) > 500
+                || (request.Settings is { } st && st.GetRawText().Length > 4096)
+                || (request.JobId is { } j && !Guid.TryParse(j, out _)))
+            {
+                return ApiResults.Error(400, ErrorCodes.ValidationFailed, "step·status가 올바르지 않거나 값이 너무 깁니다.");
+            }
+
+            var level = request.Status == "error" ? OpsLevels.Error : OpsLevels.Info;
+            var text = request.Message ?? $"{request.Step} {request.Status}";
+            flows.Update(id, context.GetLocalSession().SessionId, f =>
+            {
+                if (request.Step == "compose")
+                {
+                    f.ComposeStatus = request.Status;
+                    f.ComposeError = request.Status == "error" ? request.Message : null;
+                    if (request.Settings is { } settings) f.ComposeSettings = settings.Clone();
+                }
+
+                if (request.Step == "print" && request.JobId is { } job && f.Prints.All(p => p.JobId != job))
+                {
+                    f.Prints.Add(new FlowPrint(job, DateTimeOffset.UtcNow, request.ByAdmin));
+                }
+            }, request.Step!, level, text, request.ByAdmin);
+            return Results.NoContent();
+        }).RequireLocalSession();
+
+        app.MapGet("/api/admin/flows", (int? limit, FlowStore flows, PrintJobManager jobs) =>
+            Results.Ok(flows.Recent(Math.Clamp(limit ?? 30, 1, 200)).Select(f => new AdminFlowView(f, [.. f.Prints.Select(p =>
+            {
+                var job = jobs.FindAny(p.JobId);
+                return new FlowPrintView(p.JobId, p.At, p.ByAdmin, job?.State, job?.FailureMessage, job?.Bitmap is not null);
+            })])).ToList())).RequireLocalSession();
+
+        // 관리자: 이 컷만 AI 다시(보관함의 AI 입력, 없으면 원본 컷으로). 유료 호출이므로 관리자가 누를 때만.
+        app.MapPost("/api/admin/flows/{id}/cuts/{cut:int}/stylize", async (
+            string id, int cut, AdminFlowStylizeRequest? request, HttpContext context, FlowStore flows, ImageArchive archive,
+            Stylize.StylizeService service, CancellationToken ct) =>
+        {
+            var flow = flows.Find(id);
+            if (flow is null || request?.SchemaVersion != ApiSchema.Version || !flow.Cuts.TryGetValue(cut, out var c))
+            {
+                return ApiResults.Error(404, ErrorCodes.ArtifactNotFound, "그 회차·컷을 찾지 못했어요.");
+            }
+
+            var styleId = request.StyleId ?? c.AiStyle;
+            var source = c.AiIn ?? c.Photo;
+            var photo = source is null ? null : archive.Read(source.Day, source.Name);
+            if (photo is null || styleId is null || Stylize.StylizeService.Presets.All(p => p.Id != styleId))
+            {
+                return ApiResults.Error(409, ErrorCodes.ArtifactNotFound, "보관함에 이 컷 사진이 없거나 그림체가 올바르지 않아요.");
+            }
+
+            try
+            {
+                await FlowStylize.RunAsync(service, archive, flows, context.GetLocalSession().SessionId, id, cut, styleId, photo, byAdmin: true, ct);
+                return Results.Ok(flows.Find(id));
+            }
+            catch (Stylize.StylizeException ex)
+            {
+                return ApiResults.Error(ex.StatusCode, ex.Code, ex.Message);
+            }
         }).RequireLocalSession();
 
         app.MapGet("/api/admin/archive", (ImageArchive archive) =>

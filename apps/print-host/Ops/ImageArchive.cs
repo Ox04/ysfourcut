@@ -27,9 +27,10 @@ public sealed partial class ImageArchive(string? stateDirectory, TimeProvider cl
     [GeneratedRegex(@"^[A-Za-z0-9._\-]{1,160}$")]
     private static partial Regex NamePattern();
 
-    public void Save(string? session, string? job, string name, byte[] bytes)
+    /// <summary>저장한 (날짜, 파일 이름). 저장하지 못했으면 null.</summary>
+    public (string Day, string Name)? Save(string? session, string? job, string name, byte[] bytes)
     {
-        if (Root is null) return;
+        if (Root is null) return null;
         try
         {
             var now = clock.GetUtcNow().ToLocalTime();
@@ -38,17 +39,50 @@ public sealed partial class ImageArchive(string? stateDirectory, TimeProvider cl
             if (new DriveInfo(Path.GetPathRoot(Path.GetFullPath(dir))!).AvailableFreeSpace < MinFreeBytes)
             {
                 ops.Error("archive", "디스크 여유 공간이 500MB보다 적어 이미지를 저장하지 않았어요. 보관함을 비워 주세요.", session, job, name);
-                return;
+                return null;
             }
 
             var file = $"{now:HHmmss-fff}_{Part(OpsLog.Short(session))}_{Part(job?[..Math.Min(8, job.Length)])}_{Clean(name)}";
             File.WriteAllBytes(Path.Combine(dir, file), bytes);
+            return (now.ToString("yyyy-MM-dd"), file);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             ops.Error("archive", "이미지를 보관함에 저장하지 못했어요.", session, job, $"{name}: {ex.Message}");
+            return null;
         }
     }
+
+    /// <summary>회차 기록처럼 이름이 고정된 파일을 덮어쓴다.</summary>
+    public void WriteFixed(string day, string name, byte[] bytes)
+    {
+        if (Root is null || !DayPattern().IsMatch(day) || !NamePattern().IsMatch(name)) return;
+        try
+        {
+            var dir = Path.Combine(Root, day);
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, name), bytes);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ops.Error("archive", "회차 기록을 저장하지 못했어요.", null, null, $"{name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>모든 날짜의 name 패턴 파일(최근 것부터).</summary>
+    public IEnumerable<(string Day, string Path)> FindAll(string pattern)
+    {
+        if (Root is null || !Directory.Exists(Root)) yield break;
+        foreach (var d in Days())
+        {
+            foreach (var f in Directory.GetFiles(Path.Combine(Root, d.Day), pattern).OrderByDescending(f => f))
+            {
+                yield return (d.Day, f);
+            }
+        }
+    }
+
+    public byte[]? Read(string day, string name) => FilePath(day, name) is { } path ? File.ReadAllBytes(path) : null;
 
     /// <summary>다시 출력용 최종 1비트 비트맵. 재시작 뒤에도 보관함에서 다시 출력할 수 있다.</summary>
     public void SaveBitmap(string session, string job, DecodedBitmap bitmap)
