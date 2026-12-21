@@ -131,7 +131,23 @@ public sealed class SerialEscPosPrinterTests : IDisposable
         Assert.Equal(4096, port.Written.Length);
     }
 
-    private async Task<PrintJob> RunAsync(Func<SerialPrinterOptions, Stream> openPort)
+    [Fact]
+    public async Task Fake_printer_switch_renders_without_opening_the_port()
+    {
+        var opens = 0;
+        var job = await RunAsync(_ =>
+        {
+            opens++;
+            return new RecordingStream();
+        }, fakeOn: true);
+
+        Assert.Equal(0, opens);
+        Assert.Equal(PrintJobStates.Rendered, job.State);
+        Assert.False(job.IsPhysical);
+        Assert.Contains("appearance", job.PublishedArtifactKinds);
+    }
+
+    private async Task<PrintJob> RunAsync(Func<SerialPrinterOptions, Stream> openPort, bool fakeOn = false)
     {
         var host = new HostInfo(PrinterMode.Physical);
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
@@ -140,8 +156,9 @@ public sealed class SerialEscPosPrinterTests : IDisposable
         var printer = new SerialEscPosPrinter(
             preview, new SerialPrinterOptions("COM-TEST"), openPort, NullLogger<SerialEscPosPrinter>.Instance);
 
+        var fakeSwitch = new FakePrinterSwitch(available: true) { On = fakeOn };
         using var manager = new PrintJobManager(
-            printer,
+            new SwitchingPrinterBackend(printer, preview, fakeSwitch),
             new InMemoryReceiptArtifactStore(clock, ArtifactCacheLimits.Default, NullLogger<InMemoryReceiptArtifactStore>.Instance),
             new PrintJobRecordStore(_stateDirectory, NullLogger<PrintJobRecordStore>.Instance),
             new VirtualFaultStore(),

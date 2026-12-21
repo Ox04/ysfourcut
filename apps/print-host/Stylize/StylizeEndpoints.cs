@@ -34,7 +34,12 @@ public sealed record AdminStatusResponse(
     string DefaultBasePrompt,
     IReadOnlyList<AdminStyleView> Styles,
     IReadOnlyList<StylizeEvent> Events,
-    IReadOnlyList<AdminJobView> Jobs);
+    IReadOnlyList<AdminJobView> Jobs,
+    bool FakePrinterAvailable,
+    bool FakePrinter,
+    StylizeUsage Usage);
+
+public sealed record AdminPrinterUpdate(int SchemaVersion, bool Fake);
 
 /// <summary>바꿀 값만 보낸다. 프롬프트에 null이나 빈 문자열을 보내면 기본값으로 되돌린다.</summary>
 public sealed record AdminStylizeUpdate(
@@ -93,11 +98,11 @@ public static class StylizeEndpoints
         }).RequireLocalSession();
 
         app.MapGet("/api/admin/status", (
-            StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host) =>
-            Results.Ok(BuildStatus(service, jobs, profiles, host))).RequireLocalSession();
+            StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host, FakePrinterSwitch fake) =>
+            Results.Ok(BuildStatus(service, jobs, profiles, host, fake))).RequireLocalSession();
 
         app.MapPut("/api/admin/stylize", (
-            AdminStylizeUpdate? update, StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host) =>
+            AdminStylizeUpdate? update, StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host, FakePrinterSwitch fake) =>
         {
             if (update is null || update.SchemaVersion != ApiSchema.Version)
             {
@@ -129,12 +134,37 @@ public static class StylizeEndpoints
                 update.Quality ?? current.Quality,
                 basePrompt,
                 prompts));
-            return Results.Ok(BuildStatus(service, jobs, profiles, host));
+            return Results.Ok(BuildStatus(service, jobs, profiles, host, fake));
+        }).RequireLocalSession();
+
+        app.MapDelete("/api/admin/usage", (
+            StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host, FakePrinterSwitch fake) =>
+        {
+            service.ResetUsage();
+            return Results.Ok(BuildStatus(service, jobs, profiles, host, fake));
+        }).RequireLocalSession();
+
+        // 가짜 프린터: 실물 모드에서만 켤 수 있다. 메모리에만 두므로 서버를 다시 켜면 실물로 돌아간다.
+        app.MapPut("/api/admin/printer", (
+            AdminPrinterUpdate? update, StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host, FakePrinterSwitch fake) =>
+        {
+            if (update is null || update.SchemaVersion != ApiSchema.Version)
+            {
+                return ApiResults.Error(400, ErrorCodes.SchemaVersionUnsupported, $"지원하는 schemaVersion은 {ApiSchema.Version}입니다.");
+            }
+
+            if (!fake.Available)
+            {
+                return ApiResults.Error(409, ErrorCodes.ValidationFailed, "가상 모드 서버에서는 이미 가짜 프린터로만 출력합니다.");
+            }
+
+            fake.On = update.Fake;
+            return Results.Ok(BuildStatus(service, jobs, profiles, host, fake));
         }).RequireLocalSession();
     }
 
     private static AdminStatusResponse BuildStatus(
-        StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host)
+        StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host, FakePrinterSwitch fake)
     {
         var settings = service.Settings;
         return new AdminStatusResponse(
@@ -152,6 +182,9 @@ public static class StylizeEndpoints
             StylizeService.DefaultBasePrompt,
             [.. StylizeService.Presets.Select(p => new AdminStyleView(p.Id, p.Name, p.Summary, service.StylePrompt(p), p.DefaultPrompt))],
             service.Events,
-            [.. jobs.Recent().Take(20).Select(j => new AdminJobView(j.ClientJobId, j.State, j.CreatedAtUtc, j.FailureCode, j.FailureMessage))]);
+            [.. jobs.Recent().Take(20).Select(j => new AdminJobView(j.ClientJobId, j.State, j.CreatedAtUtc, j.FailureCode, j.FailureMessage))],
+            fake.Available,
+            fake.On,
+            service.Usage);
     }
 }

@@ -128,6 +128,18 @@ export const api = {
       body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, ...body }),
     }),
 
+  resetAdminUsage: () =>
+    request<AdminStatusResponse>('/api/admin/usage', {
+      method: 'DELETE',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION }),
+    }),
+
+  saveAdminPrinter: (fake: boolean) =>
+    request<AdminStatusResponse>('/api/admin/printer', {
+      method: 'PUT',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, fake }),
+    }),
+
   clearSessionArtifacts: () =>
     request<ClearArtifactsResponse>('/api/session/artifacts/clear', {
       method: 'POST',

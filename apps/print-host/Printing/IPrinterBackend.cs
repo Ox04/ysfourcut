@@ -18,7 +18,8 @@ public sealed record PrinterBackendRequest(
     DecodedBitmap Bitmap,
     long AppearanceSeed,
     IReadOnlyList<string> EstimatedEffects,
-    Virtual.VirtualFault? InjectedFault = null);
+    Virtual.VirtualFault? InjectedFault = null,
+    PrinterMode? Mode = null);
 
 /// <summary>
 /// 가상 출력의 결과. 실물 여부와 spool ID는 가상에서 각각 false/null이다.

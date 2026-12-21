@@ -32,6 +32,16 @@ public sealed class StylizeApiTests
 
         var status = await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/admin/status"));
         Assert.True(status.GetProperty("events")[0].GetProperty("ok").GetBoolean());
+        // 가짜 모델 호출은 과금이 없으므로 사용량에 세지 않는다. 가상 서버에는 가짜 프린터 스위치가 없다.
+        Assert.Equal(0, status.GetProperty("usage").GetProperty("calls").GetInt64());
+        Assert.False(status.GetProperty("fakePrinterAvailable").GetBoolean());
+        var reset = await client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/admin/usage")
+        {
+            Content = PrintHostFactory.JsonBody(new { schemaVersion = 1 }),
+        });
+        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+        var printer = await client.PutAsync("/api/admin/printer", PrintHostFactory.JsonBody(new { schemaVersion = 1, fake = true }));
+        Assert.Equal(HttpStatusCode.Conflict, printer.StatusCode);
 
         // 알 수 없는 그림체와 잘못된 품질은 거부한다.
         var bad = await client.PutAsync("/api/admin/stylize", PrintHostFactory.JsonBody(new { schemaVersion = 1, quality = "ultra" }));

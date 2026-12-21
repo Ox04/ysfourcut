@@ -22,7 +22,7 @@ import { CUT_ASPECT, captureTargetSize, coverCropRect, isFrameReady } from './fr
 const FLASH_MS = 380;
 
 /** 미리보기와 같은 비율·반전으로 지금 프레임을 캔버스에 그린다. */
-function drawFrame(video: HTMLVideoElement, mirrored: boolean): HTMLCanvasElement | null {
+export function drawFrame(video: HTMLVideoElement, mirrored: boolean): HTMLCanvasElement | null {
   const crop = coverCropRect({ width: video.videoWidth, height: video.videoHeight }, CUT_ASPECT);
   const size = captureTargetSize(crop);
 

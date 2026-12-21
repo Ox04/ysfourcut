@@ -388,7 +388,24 @@ export type StylizeResponse = { schemaVersion: number; styleId: string; mimeType
 
 export type AdminStyleView = StyleView & { prompt: string; defaultPrompt: string };
 
-export type StylizeEvent = { at: string; styleId: string; ok: boolean; elapsedMs: number; error: string | null };
+export type StylizeEvent = {
+  at: string;
+  styleId: string;
+  ok: boolean;
+  elapsedMs: number;
+  error: string | null;
+  tokens: number | null;
+};
+
+/** 실제 OpenAI 호출 누적(가짜 모델 제외). 토큰은 OpenAI 응답 usage 그대로. */
+export type StylizeUsage = {
+  calls: number;
+  succeeded: number;
+  failed: number;
+  inputTokens: number;
+  outputTokens: number;
+  since: string;
+};
 
 export type AdminJobView = {
   clientJobId: string;
@@ -414,6 +431,9 @@ export type AdminStatusResponse = {
   styles: AdminStyleView[];
   events: StylizeEvent[];
   jobs: AdminJobView[];
+  fakePrinterAvailable: boolean;
+  fakePrinter: boolean;
+  usage: StylizeUsage;
 };
 
 export type AdminStylizeUpdate = {

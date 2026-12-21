@@ -16,7 +16,14 @@ public sealed record StylizeSettings(
     IReadOnlyDictionary<string, string>? StylePrompts);
 
 /// <summary>관리자 화면용 최근 변환 기록. 사진·결과 이미지는 넣지 않는다.</summary>
-public sealed record StylizeEvent(DateTimeOffset At, string StyleId, bool Ok, long ElapsedMs, string? Error);
+public sealed record StylizeEvent(DateTimeOffset At, string StyleId, bool Ok, long ElapsedMs, string? Error, long? Tokens = null);
+
+/// <summary>실제 OpenAI 호출 누적(가짜 모델 제외). 숫자만 `stylize-usage.json`에 남긴다. 토큰은 응답의 usage 값 그대로.</summary>
+public sealed record StylizeUsage(
+    long Calls, long Succeeded, long Failed, long InputTokens, long OutputTokens, DateTimeOffset Since)
+{
+    public static StylizeUsage Empty() => new(0, 0, 0, 0, 0, DateTimeOffset.UtcNow);
+}
 
 public sealed class StylizeException(int statusCode, string code, string message) : Exception(message)
 {
@@ -71,6 +78,8 @@ public sealed class StylizeService
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     private readonly string _settingsPath;
+    private readonly string _usagePath;
+    private StylizeUsage _usage;
     private readonly bool _fake;
     private readonly HttpClient _http;
     private readonly ILogger<StylizeService> _logger;
@@ -86,6 +95,8 @@ public sealed class StylizeService
         _http = http;
         _logger = logger;
         _settings = Load(_settingsPath, logger);
+        _usagePath = Path.Combine(configDirectory, "stylize-usage.json");
+        _usage = ReadJson(_usagePath, logger) ?? StylizeUsage.Empty();
     }
 
     /// <summary>fake: 외부 호출 없이 입력을 그대로 돌려준다(배선 시험용, 설정 StylizeProvider=fake).</summary>
@@ -97,6 +108,17 @@ public sealed class StylizeService
 
     public IReadOnlyList<StylizeEvent> Events { get { lock (_gate) return [.. _events]; } }
 
+    public StylizeUsage Usage { get { lock (_gate) return _usage; } }
+
+    public void ResetUsage()
+    {
+        lock (_gate)
+        {
+            _usage = StylizeUsage.Empty();
+            WriteJson(_usagePath, _usage);
+        }
+    }
+
     public string BasePrompt => Settings.BasePrompt ?? DefaultBasePrompt;
 
     public string StylePrompt(StylePreset preset)
@@ -106,8 +128,7 @@ public sealed class StylizeService
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
         var temp = _settingsPath + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(settings, JsonOptions));
-        File.Move(temp, _settingsPath, overwrite: true);
+        WriteJson(_settingsPath, settings);
         lock (_gate) _settings = settings;
     }
 
@@ -133,14 +154,17 @@ public sealed class StylizeService
             var result = _fake
                 ? await FakeAsync(photo, ct)
                 : await CallOpenAiAsync(photo, BasePrompt + StylePrompt(preset), settings, ct);
-            Record(new StylizeEvent(DateTimeOffset.UtcNow, styleId, true, watch.ElapsedMilliseconds, null));
-            return result;
+            Record(new StylizeEvent(DateTimeOffset.UtcNow, styleId, true, watch.ElapsedMilliseconds, null,
+                _fake ? null : result.InputTokens + result.OutputTokens));
+            if (!_fake) Count(ok: true, result.InputTokens, result.OutputTokens);
+            return (result.Image, result.MimeType);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             var failure = ex as StylizeException
                 ?? new StylizeException(502, "STYLIZE_FAILED", "그림 변환 서버에 연결하지 못했어요.");
             Record(new StylizeEvent(DateTimeOffset.UtcNow, styleId, false, watch.ElapsedMilliseconds, failure.Message));
+            if (!_fake) Count(ok: false, 0, 0);
             _logger.LogWarning("그림체 변환 실패 style={Style} code={Code} ({Type})", styleId, failure.Code, ex.GetType().Name);
             throw failure;
         }
@@ -152,13 +176,13 @@ public sealed class StylizeService
 
     private static string? ApiKey => Environment.GetEnvironmentVariable("OPENAI_API_KEY");
 
-    private static async Task<(byte[], string)> FakeAsync(byte[] photo, CancellationToken ct)
+    private static async Task<(byte[] Image, string MimeType, long InputTokens, long OutputTokens)> FakeAsync(byte[] photo, CancellationToken ct)
     {
         await Task.Delay(1200, ct);
-        return (photo, "image/jpeg");
+        return (photo, "image/jpeg", 0, 0);
     }
 
-    private async Task<(byte[], string)> CallOpenAiAsync(byte[] photo, string prompt, StylizeSettings settings, CancellationToken ct)
+    private async Task<(byte[] Image, string MimeType, long InputTokens, long OutputTokens)> CallOpenAiAsync(byte[] photo, string prompt, StylizeSettings settings, CancellationToken ct)
     {
         using var form = new MultipartFormDataContent();
         var image = new ByteArrayContent(photo);
@@ -186,9 +210,51 @@ public sealed class StylizeService
                 $"OpenAI 오류 {(int)response.StatusCode}: {upstream ?? "응답을 해석하지 못했어요."}");
         }
 
-        var b64 = JsonDocument.Parse(body).RootElement.GetProperty("data")[0].GetProperty("b64_json").GetString()
+        var root = JsonDocument.Parse(body).RootElement;
+        var b64 = root.GetProperty("data")[0].GetProperty("b64_json").GetString()
             ?? throw new StylizeException(502, "STYLIZE_FAILED", "OpenAI 응답에 이미지가 없어요.");
-        return (Convert.FromBase64String(b64), "image/jpeg");
+        long Tokens(string name) => root.TryGetProperty("usage", out var usage)
+            && usage.TryGetProperty(name, out var value) && value.TryGetInt64(out var n) ? n : 0;
+        return (Convert.FromBase64String(b64), "image/jpeg", Tokens("input_tokens"), Tokens("output_tokens"));
+    }
+
+    private void Count(bool ok, long input, long output)
+    {
+        lock (_gate)
+        {
+            var u = _usage;
+            _usage = u with
+            {
+                Calls = u.Calls + 1,
+                Succeeded = u.Succeeded + (ok ? 1 : 0),
+                Failed = u.Failed + (ok ? 0 : 1),
+                InputTokens = u.InputTokens + input,
+                OutputTokens = u.OutputTokens + output,
+            };
+            try { WriteJson(_usagePath, _usage); }
+            catch (IOException ex) { _logger.LogWarning("사용량 파일을 쓰지 못했습니다: {Type}", ex.GetType().Name); }
+        }
+    }
+
+    private static void WriteJson<T>(string path, T value)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(value, JsonOptions));
+        File.Move(temp, path, overwrite: true);
+    }
+
+    private static StylizeUsage? ReadJson(string path, ILogger logger)
+    {
+        try
+        {
+            return File.Exists(path) ? JsonSerializer.Deserialize<StylizeUsage>(File.ReadAllText(path), JsonOptions) : null;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("stylize-usage.json을 읽지 못해 0부터 셉니다: {Type}", ex.GetType().Name);
+            return null;
+        }
     }
 
     private void Record(StylizeEvent e)

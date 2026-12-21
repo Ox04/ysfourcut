@@ -5,6 +5,7 @@ import './styles/booth.css';
 import './styles/print-font.css';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { PrinterWindow } from './admin/PrinterWindow';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
@@ -23,6 +24,8 @@ createRoot(rootElement).render(
       <Suspense fallback={null}>
         <DesignSystemDemo />
       </Suspense>
+    ) : window.location.hash === '#printer' ? (
+      <PrinterWindow />
     ) : (
       <App />
     )}

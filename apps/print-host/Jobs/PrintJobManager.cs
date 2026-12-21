@@ -260,7 +260,8 @@ public sealed class PrintJobManager(
                     bitmap,
                     job.AppearanceSeed,
                     job.EstimatedEffects,
-                    job.InjectedFault),
+                    job.InjectedFault,
+                    PrinterModeResolver.Resolve(job.PrinterMode)),
                 _shutdown.Token);
         }
         catch (Exception ex)

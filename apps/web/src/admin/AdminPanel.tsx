@@ -1,14 +1,18 @@
 // 93번: 노트북 관리자 화면(#admin). 손님 화면(웹 부스·토스 프론트)과 같은 호스트를 본다.
 // AI 그림체 켜기/끄기, 모델·품질·프롬프트, 그림체 실험실(사진 한 장 → 5종 → 바로 출력), 최근 기록.
 import { DEFAULT_DITHER_METHOD, type BleedModel, type StripOrientation } from '@ysfourcut/imaging';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import { describeError, type AdminStatusResponse, type StyleView } from '../api/contract';
 import { usePrinterProfile } from '../booth/usePrinterProfile';
+import { CameraPreview } from '../camera/CameraPreview';
+import { useCamera } from '../camera/useCamera';
+import { drawFrame } from '../camera/useCaptureSession';
 import { toPrintJobBitmap } from '../compose/printJobBitmap';
 import { useStripComposition } from '../compose/useStripComposition';
 import { stylizeErrorMessage, stylizePhoto } from '../compose/useStylizedPhotos';
 import { usePrintJob } from '../print/usePrintJob';
+import { openPrinterWindow } from './printerChannel';
 import { Button } from '../ui/Button';
 import { StatusBadge, TicketPanel } from '../ui/parts';
 
@@ -41,10 +45,12 @@ export function AdminPanel({ orientation, bleed }: { orientation: StripOrientati
     };
   }, [refresh]);
 
-  const save = async (body: Parameters<typeof api.saveAdminStylize>[0]) => {
+  const save = (body: Parameters<typeof api.saveAdminStylize>[0]) => apply(() => api.saveAdminStylize(body));
+
+  const apply = async (call: () => Promise<AdminStatusResponse>) => {
     setSaving(true);
     try {
-      setStatus(await api.saveAdminStylize(body));
+      setStatus(await call());
       setError(null);
       return true;
     } catch (e) {
@@ -97,6 +103,25 @@ export function AdminPanel({ orientation, bleed }: { orientation: StripOrientati
                 {status.printerMode === 'physical' ? '실물' : '가상'}
               </StatusBadge>
             </dd>
+            {status.fakePrinterAvailable && (
+              <>
+                <dt>가짜 프린터</dt>
+                <dd>
+                  <label className="admin__switch">
+                    <input
+                      type="checkbox"
+                      checked={status.fakePrinter}
+                      disabled={saving}
+                      onChange={(event) => void apply(() => api.saveAdminPrinter(event.target.checked))}
+                    />{' '}
+                    종이 대신 화면으로 출력
+                  </label>{' '}
+                  <Button variant="quiet" onClick={openPrinterWindow}>
+                    프린터 창 열기
+                  </Button>
+                </dd>
+              </>
+            )}
             <dt>AI 변환</dt>
             <dd>
               <StatusBadge tone={ready ? 'ok' : 'warn'}>
@@ -143,6 +168,29 @@ export function AdminPanel({ orientation, bleed }: { orientation: StripOrientati
           <p className="admin__hint">
             모델 <code>{status.model}</code> · 품질이 높을수록 느리고 비싸요.
           </p>
+          <dl className="admin__facts">
+            <dt>호출</dt>
+            <dd>
+              {status.usage.calls.toLocaleString()}회 (성공 {status.usage.succeeded.toLocaleString()} · 실패{' '}
+              {status.usage.failed.toLocaleString()})
+            </dd>
+            <dt>토큰</dt>
+            <dd>
+              입력 {status.usage.inputTokens.toLocaleString()} · 출력 {status.usage.outputTokens.toLocaleString()}
+            </dd>
+            <dt>집계 시작</dt>
+            <dd>
+              {new Date(status.usage.since).toLocaleString()}{' '}
+              <Button
+                variant="quiet"
+                disabled={saving}
+                onClick={() => window.confirm('사용량을 0부터 다시 셀까요?') && void apply(api.resetAdminUsage)}
+              >
+                초기화
+              </Button>
+            </dd>
+          </dl>
+          <p className="admin__hint">가짜 모델 호출은 세지 않아요. 실제 요금은 OpenAI 대시보드에서 확인하세요.</p>
         </TicketPanel>
       </div>
 
@@ -237,6 +285,7 @@ export function AdminPanel({ orientation, bleed }: { orientation: StripOrientati
                     <td>{time(e.at)}</td>
                     <td>{status.styles.find((s) => s.id === e.styleId)?.name ?? e.styleId}</td>
                     <td>{(e.elapsedMs / 1000).toFixed(1)}초</td>
+                    <td>{e.tokens != null ? `${e.tokens.toLocaleString()} 토큰` : ''}</td>
                     <td>{e.ok ? '성공' : <span className="admin__bad">{e.error}</span>}</td>
                   </tr>
                 ))}
@@ -289,21 +338,43 @@ function StyleLab({
   const [results, setResults] = useState<Record<string, LabResult>>({});
   const [chosen, setChosen] = useState<{ url: string; label: string } | null>(null);
 
-  const pick = (file: File | undefined) => {
-    if (!file) return;
+  const camera = useCamera();
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [shooting, setShooting] = useState(false);
+
+  const pick = (file: Blob | undefined) => {
+    if (!file) return null;
     if (photo) URL.revokeObjectURL(photo);
     for (const r of Object.values(results)) if (r.status === 'done') URL.revokeObjectURL(r.url);
     setResults({});
     setChosen(null);
-    setPhoto(URL.createObjectURL(file));
+    const url = URL.createObjectURL(file);
+    setPhoto(url);
+    return url;
   };
 
-  const run = (only?: string) => {
-    if (!photo) return;
+  const closeCamera = () => {
+    camera.stop();
+    setShooting(false);
+  };
+
+  // 웹캠 한 장 → 바로 전 그림체 변환. 부스와 같은 4:3·좌우 반전으로 찍는다.
+  const snap = () => {
+    const canvas = videoRef.current && drawFrame(videoRef.current, true);
+    if (!canvas) return;
+    canvas.toBlob((blob) => {
+      const url = pick(blob ?? undefined);
+      closeCamera();
+      if (url && ready) run(undefined, url);
+    }, 'image/jpeg', 0.92);
+  };
+
+  const run = (only?: string, source = photo) => {
+    if (!source) return;
     for (const style of styles.filter((s) => !only || s.id === only)) {
       const started = performance.now();
       setResults((r) => ({ ...r, [style.id]: { status: 'working' } }));
-      stylizePhoto(photo, style.id).then(
+      stylizePhoto(source, style.id).then(
         (url) =>
           setResults((r) => ({
             ...r,
@@ -322,11 +393,43 @@ function StyleLab({
           사진 고르기
           <input type="file" accept="image/*" hidden onChange={(e) => pick(e.target.files?.[0])} />
         </label>
+        <Button
+          variant="quiet"
+          disabled={busy}
+          onClick={() => {
+            setShooting(true);
+            void camera.start();
+          }}
+        >
+          카메라로 찍기
+        </Button>
         <Button variant="primary" disabled={!photo || !ready || busy} onClick={() => run()}>
           {busy ? '만드는 중…' : `${styles.length}종 모두 만들기`}
         </Button>
         {!ready && <span className="admin__hint">{disabledReason}</span>}
       </div>
+      {shooting && (
+        <div className="lab__camera">
+          <div className="booth-flow__camera-frame">
+            <CameraPreview
+              videoRef={videoRef}
+              stream={camera.stream}
+              status={camera.status}
+              error={camera.error}
+              mirrored
+              onRetry={() => void camera.start()}
+            />
+          </div>
+          <div className="admin__row">
+            <Button variant="primary" disabled={camera.status !== 'ready'} onClick={snap}>
+              {ready ? '찍고 바로 변환' : '찍기'}
+            </Button>
+            <Button variant="quiet" onClick={closeCamera}>
+              닫기
+            </Button>
+          </div>
+        </div>
+      )}
       {photo && (
         <div className="lab__grid">
           <figure className="lab__card">
