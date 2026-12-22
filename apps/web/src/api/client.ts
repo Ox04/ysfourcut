@@ -19,6 +19,21 @@ import {
   type AdminStylizeUpdate,
   type StylizeInfoResponse,
   type StylizeResponse,
+  type RemoteBoothState,
+  type RemoteCommand,
+  type RemoteCommandName,
+  type RemoteCommandsResponse,
+  type RemoteStateResponse,
+  type AdminJobDetail,
+  type AdminSessionView,
+  type OpsLevel,
+  type OpsLogResponse,
+  type ReprintTarget,
+  type ArchiveDay,
+  type ArchiveFile,
+  type AdminFlowView,
+  type FlowReport,
+  type FlowTag,
 } from './contract';
 
 /** 호스트가 구조화된 오류를 돌려준 경우. 네트워크 실패와 구분한다. */
@@ -58,6 +73,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(response.status, await readErrorDetail(response));
   }
 
+  if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
@@ -113,11 +129,25 @@ export const api = {
   stylizeInfo: () => request<StylizeInfoResponse>('/api/stylize'),
 
   /** 사진 한 장(JPEG base64)을 그림체로 바꾼다. 호스트가 OpenAI로 보낸다. */
-  stylize: (styleId: string, imageBase64: string, signal?: AbortSignal) =>
+  stylize: (styleId: string, imageBase64: string, signal?: AbortSignal, flow?: FlowTag) =>
     request<StylizeResponse>('/api/stylize', {
       method: 'POST',
-      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, styleId, imageBase64 }),
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, styleId, imageBase64, ...flow }),
       signal,
+    }),
+
+  flowReport: (flowId: string, report: FlowReport) =>
+    request<void>(`/api/flows/${encodeURIComponent(flowId)}/report`, {
+      method: 'POST',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, ...report }),
+    }),
+
+  adminFlows: () => request<AdminFlowView[]>('/api/admin/flows?limit=40'),
+
+  adminFlowStylize: (flowId: string, cut: number, styleId: string) =>
+    request<unknown>(`/api/admin/flows/${encodeURIComponent(flowId)}/cuts/${cut}/stylize`, {
+      method: 'POST',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, styleId }),
     }),
 
   adminStatus: () => request<AdminStatusResponse>('/api/admin/status'),
@@ -127,6 +157,69 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, ...body }),
     }),
+
+  adminLogs: (query: { after?: number; level?: OpsLevel; area?: string; job?: string; limit?: number }) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== '') params.set(key, String(value));
+    return request<OpsLogResponse>(`/api/admin/logs?${params.toString()}`);
+  },
+
+  adminJobs: () => request<AdminJobDetail[]>('/api/admin/jobs'),
+
+  /** 가짜 프린터 창: 서버가 마지막으로 화면 출력한 작업(순번). */
+  printerFeed: () => request<{ seq: number; clientJobId: string | null }>('/api/printer/feed'),
+
+  uploadPhoto: (label: string, imageBase64: string, flow?: FlowTag) =>
+    request<void>('/api/ops/photo', {
+      method: 'POST',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, label, imageBase64, ...flow }),
+    }),
+
+  archiveDays: () => request<{ root: string | null; days: ArchiveDay[] }>('/api/admin/archive'),
+
+  archiveFiles: (day: string) => request<ArchiveFile[]>(`/api/admin/archive/${encodeURIComponent(day)}`),
+
+  archiveDelete: (day?: string, name?: string) =>
+    request<{ deleted: number }>('/api/admin/archive', {
+      method: 'DELETE',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, day: day ?? null, name: name ?? null }),
+    }),
+
+  archiveReprint: (day: string, name: string, target: ReprintTarget) =>
+    request<AdminJobDetail>(`/api/admin/archive/${encodeURIComponent(day)}/${encodeURIComponent(name)}/reprint`, {
+      method: 'POST',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, target }),
+    }),
+
+  adminSessions: () => request<AdminSessionView[]>('/api/admin/sessions'),
+
+  adminReprint: (clientJobId: string, target: ReprintTarget) =>
+    request<AdminJobDetail>(`/api/admin/jobs/${encodeURIComponent(clientJobId)}/reprint`, {
+      method: 'POST',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, target }),
+    }),
+
+  adminNote: (clientJobId: string, note: string) =>
+    request<void>(`/api/admin/jobs/${encodeURIComponent(clientJobId)}/note`, {
+      method: 'PUT',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, note }),
+    }),
+
+  remoteSend: (command: RemoteCommandName, arg?: string | null) =>
+    request<RemoteCommand>('/api/remote/commands', {
+      method: 'POST',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, command, arg: arg ?? null }),
+    }),
+
+  remoteCommands: (after: number) => request<RemoteCommandsResponse>(`/api/remote/commands?after=${after}`),
+
+  remotePutState: (state: RemoteBoothState) =>
+    request<void>('/api/remote/state', {
+      method: 'PUT',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, state }),
+    }),
+
+  remoteState: () => request<RemoteStateResponse>('/api/remote/state'),
 
   resetAdminUsage: () =>
     request<AdminStatusResponse>('/api/admin/usage', {
@@ -193,4 +286,54 @@ export function takeBootstrapCodeFromLocation(location: Location, history: Histo
   history.replaceState(null, '', `${location.pathname}${location.search}${remaining ? `#${remaining}` : ''}`);
 
   return code;
+}
+
+/** 관리자 화면용: 다른 세션 작업의 서버 PNG를 Blob URL로. 쓰고 나면 revoke한다. */
+export async function fetchAdminArtifactUrl(clientJobId: string, kind: ArtifactKind): Promise<string> {
+  const response = await fetch(`/api/admin/jobs/${encodeURIComponent(clientJobId)}/artifacts/${kind}`, {
+    cache: 'no-store',
+    credentials: 'same-origin',
+    headers: { [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE },
+  });
+  if (!response.ok) throw new ApiError(response.status, await readErrorDetail(response));
+  return URL.createObjectURL(await response.blob());
+}
+
+/**
+ * 95번: 화면에서 난 오류를 운영 로그로 보낸다. 글자만(사진·이미지 없음), 실패해도 조용히 넘어간다.
+ * 같은 문구는 10초에 한 번만 보낸다(폴링 오류가 로그를 덮지 않게).
+ */
+const recentOps = new Map<string, number>();
+export function opsLog(level: OpsLevel, area: string, message: string, detail?: string) {
+  const key = `${level}|${area}|${message}`;
+  const now = Date.now();
+  if ((recentOps.get(key) ?? 0) > now - 10_000) return;
+  recentOps.set(key, now);
+  void fetch('/api/ops/client-log', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      schemaVersion: SCHEMA_VERSION,
+      level,
+      area,
+      message: message.slice(0, 500),
+      detail: detail?.slice(0, 1500),
+    }),
+  }).catch(() => undefined);
+}
+
+/** 보관함 파일을 Blob URL로(관리자 화면). 쓰고 나면 revoke한다. */
+export async function fetchArchiveUrl(day: string, name: string): Promise<string> {
+  const response = await fetch(`/api/admin/archive/${encodeURIComponent(day)}/${encodeURIComponent(name)}`, {
+    credentials: 'same-origin',
+    headers: { [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE },
+  });
+  if (!response.ok) throw new ApiError(response.status, await readErrorDetail(response));
+  return URL.createObjectURL(await response.blob());
+}
+
+/** 회차 보고는 실패해도 손님 흐름을 막지 않는다. */
+export function flowReport(flowId: string, report: FlowReport) {
+  void api.flowReport(flowId, report).catch(() => undefined);
 }

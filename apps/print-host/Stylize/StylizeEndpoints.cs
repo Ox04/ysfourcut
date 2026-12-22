@@ -1,5 +1,6 @@
 using YsFourcut.Host.Contracts;
 using YsFourcut.Host.Jobs;
+using YsFourcut.Host.Ops;
 using YsFourcut.Host.Platform;
 using YsFourcut.Host.Printing;
 using YsFourcut.Host.Profiles;
@@ -11,7 +12,7 @@ public sealed record StyleView(string Id, string Name, string Summary);
 
 public sealed record StylizeInfoResponse(int SchemaVersion, bool Enabled, bool Ready, IReadOnlyList<StyleView> Styles);
 
-public sealed record StylizeRequest(int SchemaVersion, string? StyleId, string? ImageBase64);
+public sealed record StylizeRequest(int SchemaVersion, string? StyleId, string? ImageBase64, string? FlowId = null, int? Cut = null);
 
 public sealed record StylizeResponse(int SchemaVersion, string StyleId, string MimeType, string ImageBase64);
 
@@ -64,7 +65,7 @@ public static class StylizeEndpoints
             service.Settings.Enabled && service.KeyPresent,
             [.. StylizeService.Presets.Select(p => new StyleView(p.Id, p.Name, p.Summary))]))).RequireLocalSession();
 
-        app.MapPost("/api/stylize", async (StylizeRequest? request, StylizeService service, CancellationToken ct) =>
+        app.MapPost("/api/stylize", async (StylizeRequest? request, StylizeService service, HttpContext context, ImageArchive archive, FlowStore flows, CancellationToken ct) =>
         {
             if (request is null || request.SchemaVersion != ApiSchema.Version)
             {
@@ -88,7 +89,8 @@ public static class StylizeEndpoints
 
             try
             {
-                var (image, mime) = await service.StylizeAsync(photo, request.StyleId, ct);
+                var (image, mime) = await FlowStylize.RunAsync(service, archive, flows, context.GetLocalSession().SessionId,
+                    request.FlowId, request.Cut, request.StyleId, photo, byAdmin: false, ct);
                 return Results.Ok(new StylizeResponse(ApiSchema.Version, request.StyleId, mime, Convert.ToBase64String(image)));
             }
             catch (StylizeException ex)
@@ -146,7 +148,7 @@ public static class StylizeEndpoints
 
         // 가짜 프린터: 실물 모드에서만 켤 수 있다. 메모리에만 두므로 서버를 다시 켜면 실물로 돌아간다.
         app.MapPut("/api/admin/printer", (
-            AdminPrinterUpdate? update, StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host, FakePrinterSwitch fake) =>
+            AdminPrinterUpdate? update, StylizeService service, PrintJobManager jobs, PrinterProfileStore profiles, HostInfo host, FakePrinterSwitch fake, OpsLog ops) =>
         {
             if (update is null || update.SchemaVersion != ApiSchema.Version)
             {
@@ -159,6 +161,7 @@ public static class StylizeEndpoints
             }
 
             fake.On = update.Fake;
+            ops.Info("admin", update.Fake ? "가짜 프린터 켬(종이 대신 화면)" : "가짜 프린터 끔(실물 출력)");
             return Results.Ok(BuildStatus(service, jobs, profiles, host, fake));
         }).RequireLocalSession();
     }

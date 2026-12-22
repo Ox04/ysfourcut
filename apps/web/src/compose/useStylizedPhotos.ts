@@ -2,7 +2,7 @@
 // 결과는 브라우저 메모리의 blob URL로만 두고, 같은 사진·그림체는 다시 보내지 않는다(비용).
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
-import { describeError } from '../api/contract';
+import { describeError, type FlowTag } from '../api/contract';
 
 export type StylizeStatus = 'idle' | 'working' | 'done' | 'error';
 
@@ -31,8 +31,8 @@ export async function photoToJpegBase64(imageUrl: string, maxWidth = 1024): Prom
   return btoa(binary);
 }
 
-export async function stylizePhoto(imageUrl: string, styleId: string, signal?: AbortSignal): Promise<string> {
-  const response = await api.stylize(styleId, await photoToJpegBase64(imageUrl), signal);
+export async function stylizePhoto(imageUrl: string, styleId: string, signal?: AbortSignal, flow?: FlowTag): Promise<string> {
+  const response = await api.stylize(styleId, await photoToJpegBase64(imageUrl), signal, flow);
   const bytes = Uint8Array.from(atob(response.imageBase64), (c) => c.charCodeAt(0));
   return URL.createObjectURL(new Blob([bytes], { type: response.mimeType }));
 }
@@ -46,7 +46,7 @@ export function stylizeErrorMessage(error: unknown): string {
  * styleId가 null이면 원본 URL을 그대로 돌려준다. 아니면 모든 컷을 동시에 변환하고,
  * 다 끝나야 변환된 URL 목록을 돌려준다(일부만 바뀐 네컷을 만들지 않는다).
  */
-export function useStylizedPhotos(photoUrls: (string | null)[], styleId: string | null, retry: number) {
+export function useStylizedPhotos(photoUrls: (string | null)[], styleId: string | null, retry: number, flowId?: string) {
   const cache = useRef(new Map<string, string>());
   const key = photoUrls.join('|');
   const requestKey = `${styleId}|${retry}|${key}`;
@@ -59,11 +59,11 @@ export function useStylizedPhotos(photoUrls: (string | null)[], styleId: string 
     if (!active) return;
     const controller = new AbortController();
     void Promise.all(
-      photoUrls.map(async (url) => {
+      photoUrls.map(async (url, index) => {
         const cacheKey = `${styleId}|${url}`;
         const hit = cache.current.get(cacheKey);
         if (hit) return hit;
-        const styled = await stylizePhoto(url as string, styleId as string, controller.signal);
+        const styled = await stylizePhoto(url as string, styleId as string, controller.signal, flowId ? { flowId, cut: index + 1 } : undefined);
         cache.current.set(cacheKey, styled);
         return styled;
       }),

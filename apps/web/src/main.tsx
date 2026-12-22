@@ -5,7 +5,16 @@ import './styles/booth.css';
 import './styles/print-font.css';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { opsLog } from './api/client';
 import { PrinterWindow } from './admin/PrinterWindow';
+
+// 95번: 화면에서 잡히지 않은 오류를 관리자 운영 로그로 보낸다.
+window.addEventListener('error', (event) =>
+  opsLog('error', 'screen', `화면 오류: ${event.message}`, `${event.filename}:${event.lineno}`),
+);
+window.addEventListener('unhandledrejection', (event) =>
+  opsLog('error', 'screen', `처리하지 않은 실패: ${String((event.reason as Error)?.message ?? event.reason)}`),
+);
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
@@ -24,7 +33,7 @@ createRoot(rootElement).render(
       <Suspense fallback={null}>
         <DesignSystemDemo />
       </Suspense>
-    ) : window.location.hash === '#printer' ? (
+    ) : window.location.hash.startsWith('#printer') ? (
       <PrinterWindow />
     ) : (
       <App />

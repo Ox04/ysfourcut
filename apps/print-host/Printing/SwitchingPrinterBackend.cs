@@ -3,17 +3,58 @@ using YsFourcut.Host.Printing.Virtual;
 
 namespace YsFourcut.Host.Printing;
 
-/// <summary>관리자가 켜는 가짜 프린터. 켜져 있으면 실물 대신 가상 렌더러로 보낸다(메모리에만, 재시작하면 꺼짐).</summary>
-public sealed class FakePrinterSwitch(bool available)
+/// <summary>
+/// 관리자가 켜는 가짜 프린터. 켜져 있으면 실물 대신 가상 렌더러로 보낸다.
+/// 설정 파일(config/printer.json)이 있으면 켬 상태를 저장해 재시작해도 유지한다.
+/// </summary>
+public sealed class FakePrinterSwitch
 {
+    private readonly string? _file;
     private volatile bool _on;
 
-    public bool Available { get; } = available;
+    public FakePrinterSwitch(bool available, string? file = null)
+    {
+        Available = available;
+        _file = file;
+        try
+        {
+            _on = available && file is not null && File.Exists(file)
+                && System.Text.Json.JsonDocument.Parse(File.ReadAllText(file)).RootElement.GetProperty("fake").GetBoolean();
+        }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            _on = false; // 깨진 파일이면 실물 출력(꺼짐)으로 시작한다.
+        }
+    }
+
+    public bool Available { get; }
 
     public bool On
     {
         get => _on;
-        set => _on = Available && value;
+        set
+        {
+            _on = Available && value;
+            if (_file is null) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+            File.WriteAllText(_file, _on ? "{\"fake\":true}" : "{\"fake\":false}");
+        }
+    }
+}
+
+/// <summary>
+/// 가짜 프린터 출력 알림. 화면 출력(가상 렌더)이 끝난 작업을 순번과 함께 남기면
+/// 프린터 창(#printer)이 <c>GET /api/printer/feed</c>로 받아 간다. 누가 출력했든(부스·관리자·다시 출력) 같은 길이다.
+/// </summary>
+public sealed class PrinterFeed
+{
+    private (long Seq, string? JobId) _last;
+
+    public (long Seq, string? JobId) Last => _last;
+
+    public void Push(string clientJobId)
+    {
+        lock (this) _last = (_last.Seq + 1, clientJobId);
     }
 }
 

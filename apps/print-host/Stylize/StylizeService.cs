@@ -88,8 +88,11 @@ public sealed class StylizeService
     private readonly LinkedList<StylizeEvent> _events = new();
     private StylizeSettings _settings;
 
-    public StylizeService(string configDirectory, bool fake, HttpClient http, ILogger<StylizeService> logger)
+    private readonly Ops.OpsLog? _ops;
+
+    public StylizeService(string configDirectory, bool fake, HttpClient http, ILogger<StylizeService> logger, Ops.OpsLog? ops = null)
     {
+        _ops = ops;
         _settingsPath = Path.Combine(configDirectory, "stylize.json");
         _fake = fake;
         _http = http;
@@ -116,6 +119,7 @@ public sealed class StylizeService
         {
             _usage = StylizeUsage.Empty();
             WriteJson(_usagePath, _usage);
+            _ops?.Info("admin", "AI 사용량 초기화");
         }
     }
 
@@ -130,6 +134,7 @@ public sealed class StylizeService
         var temp = _settingsPath + ".tmp";
         WriteJson(_settingsPath, settings);
         lock (_gate) _settings = settings;
+        _ops?.Info("admin", $"AI 설정 저장: {(settings.Enabled ? "켜짐" : "꺼짐")} · {settings.Model} · {settings.Quality}");
     }
 
     public async Task<(byte[] Image, string MimeType)> StylizeAsync(byte[] photo, string styleId, CancellationToken ct)
@@ -259,6 +264,10 @@ public sealed class StylizeService
 
     private void Record(StylizeEvent e)
     {
+        _ops?.Add(e.Ok ? Ops.OpsLevels.Info : Ops.OpsLevels.Warn, "stylize",
+            $"{e.StyleId} {(e.Ok ? "성공" : "실패")} {e.ElapsedMs / 1000.0:0.0}초"
+            + (e.Tokens is { } t ? $" · {t:N0} 토큰" : "") + (_fake ? " (가짜 모델)" : ""),
+            null, null, e.Error);
         lock (_gate)
         {
             _events.AddFirst(e);

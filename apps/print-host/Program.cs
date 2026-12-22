@@ -12,6 +12,8 @@ using YsFourcut.Host.Printing.Virtual;
 using YsFourcut.Host.Profiles;
 using YsFourcut.Host.Rendering;
 using YsFourcut.Host.Security;
+using YsFourcut.Host.Ops;
+using YsFourcut.Host.Remote;
 using YsFourcut.Host.Stylize;
 using YsFourcut.Host.Worker;
 
@@ -81,7 +83,9 @@ if (printerMode == PrinterMode.Physical)
     builder.Services.AddSingleton<Func<SerialPrinterOptions, Stream>>(SerialPrinterOptions.OpenPort);
     builder.Services.AddSingleton<SerialEscPosPrinter>();
     // 관리자 화면의 가짜 프린터 스위치. 켜면 종이 대신 서버 외관 PNG만 만든다.
-    builder.Services.AddSingleton(new FakePrinterSwitch(available: true));
+    builder.Services.AddSingleton(sp => new FakePrinterSwitch(
+        available: true,
+        Path.Combine(AppDirectories.ResolveConfigDirectory(sp.GetRequiredService<IConfiguration>()), "printer.json")));
     builder.Services.AddSingleton<IPrinterBackend, SwitchingPrinterBackend>();
 }
 else
@@ -90,6 +94,7 @@ else
     builder.Services.AddSingleton<IPrinterBackend>(sp => sp.GetRequiredService<VirtualReceiptPrinter>());
 }
 builder.Services.AddSingleton<InMemoryReceiptArtifactStore>();
+builder.Services.AddSingleton<PrinterFeed>();
 builder.Services.AddSingleton(sp => new PrintJobRecordStore(
     AppDirectories.ResolveStateDirectory(sp.GetRequiredService<IConfiguration>()),
     sp.GetRequiredService<ILogger<PrintJobRecordStore>>()));
@@ -119,7 +124,23 @@ builder.Services.AddSingleton(sp => new StylizeService(
     AppDirectories.ResolveConfigDirectory(sp.GetRequiredService<IConfiguration>()),
     string.Equals(builder.Configuration["StylizeProvider"], "fake", StringComparison.OrdinalIgnoreCase),
     new HttpClient { Timeout = TimeSpan.FromSeconds(180) },
-    sp.GetRequiredService<ILogger<StylizeService>>()));
+    sp.GetRequiredService<ILogger<StylizeService>>(),
+    sp.GetRequiredService<YsFourcut.Host.Ops.OpsLog>()));
+
+// 95번: 운영 로그(메모리 1000건 + state/ops-log.jsonl). 사진·키는 넣지 않는다.
+builder.Services.AddSingleton(sp => new YsFourcut.Host.Ops.OpsLog(
+    AppDirectories.ResolveStateDirectory(sp.GetRequiredService<IConfiguration>()),
+    sp.GetRequiredService<TimeProvider>()));
+
+builder.Services.AddSingleton(sp => new ImageArchive(
+    AppDirectories.ResolveStateDirectory(sp.GetRequiredService<IConfiguration>()),
+    sp.GetRequiredService<TimeProvider>(),
+    sp.GetRequiredService<OpsLog>()));
+
+builder.Services.AddSingleton<FlowStore>();
+
+// 94번: 리모컨 명령·부스 상태(메모리).
+builder.Services.AddSingleton<RemoteHub>();
 
 var app = builder.Build();
 
@@ -150,6 +171,8 @@ app.MapBootstrapEndpoints();
 app.MapPrinterEndpoints();
 app.MapPrintJobEndpoints();
 app.MapStylizeEndpoints();
+app.MapRemoteEndpoints();
+app.MapOpsEndpoints();
 
 app.Logger.LogInformation(
     "printerMode={PrinterMode}, 프로필 설정 파일={SettingsPath}",

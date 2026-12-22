@@ -397,6 +397,139 @@ export type StylizeEvent = {
   tokens: number | null;
 };
 
+// 95번 운영 로그·관리자 복구
+export type OpsLevel = 'info' | 'warn' | 'error';
+
+export type OpsEntry = {
+  seq: number;
+  at: string;
+  level: OpsLevel;
+  area: string;
+  message: string;
+  session: string | null;
+  job: string | null;
+  detail: string | null;
+};
+
+export type OpsLogResponse = { last: number; entries: OpsEntry[] };
+
+export type JobStep = { at: string; state: string; code: string | null; message: string | null };
+
+export type AdminJobDetail = {
+  clientJobId: string;
+  session: string;
+  origin: 'booth' | 'test' | 'admin' | string;
+  reprintOf: string | null;
+  printerMode: 'virtual' | 'physical';
+  state: PrintJobState;
+  failureCode: string | null;
+  failureMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+  profileId: string;
+  profileRevision: string;
+  widthDots: number | null;
+  heightDots: number | null;
+  canReprint: boolean;
+  bitmapExpiresAt: string;
+  artifacts: ArtifactKind[];
+  adminNote: string | null;
+  history: JobStep[];
+};
+
+export type AdminSessionView = { session: string; createdAt: string; lastSeen: string; jobs: number; artifacts: number };
+
+export type ReprintTarget = 'current' | 'physical' | 'virtual';
+
+export type ArchiveDay = { day: string; files: number; bytes: number };
+
+// 95번 손님 회차(촬영 → 컷별 AI → 합성 → 출력)
+export type FlowTag = { flowId: string; cut?: number };
+
+export type FlowReport = {
+  step: 'start' | 'compose' | 'print' | 'end';
+  status: 'ok' | 'error' | 'info';
+  message?: string;
+  settings?: FlowComposeSettings;
+  jobId?: string;
+  byAdmin?: boolean;
+};
+
+/** 부스가 합성에 쓴 값. 관리자가 같은 값으로 다시 합성한다. */
+export type FlowComposeSettings = {
+  frame: string;
+  orientation: string;
+  brightness: number;
+  contrast: number;
+  caption: string;
+  dither: string;
+  sessionDate: string;
+  bleed: unknown;
+  artStyle: string | null;
+  cutCount: number;
+};
+
+export type FlowImage = { day: string; name: string };
+
+export type FlowCut = {
+  photo: FlowImage | null;
+  aiIn: FlowImage | null;
+  aiOut: FlowImage | null;
+  aiStyle: string | null;
+  aiStatus: 'working' | 'ok' | 'error' | null;
+  aiError: string | null;
+  aiSeconds: number | null;
+  aiTries: number;
+  aiByAdmin: boolean;
+};
+
+export type FlowRecord = {
+  id: string;
+  day: string;
+  createdAt: string;
+  updatedAt: string;
+  session: string | null;
+  cuts: Record<string, FlowCut>;
+  composeSettings: FlowComposeSettings | null;
+  composeStatus: 'ok' | 'error' | 'info' | null;
+  composeError: string | null;
+  prints: { jobId: string; at: string; byAdmin: boolean }[];
+  events: { at: string; step: string; level: OpsLevel; text: string; byAdmin: boolean }[];
+};
+
+export type AdminFlowView = {
+  flow: FlowRecord;
+  prints: { jobId: string; at: string; byAdmin: boolean; state: PrintJobState | null; failureMessage: string | null; canReprint: boolean }[];
+};
+
+export type ArchiveFile = { name: string; bytes: number; at: string };
+
+// 94번 리모컨
+export type RemoteCommandName = 'start' | 'demo' | 'print' | 'retake' | 'home' | 'style';
+
+export type RemoteCommand = { seq: number; command: RemoteCommandName; arg: string | null; at: string };
+
+export type RemoteCommandsResponse = { last: number; commands: RemoteCommand[] };
+
+/** 부스가 리모컨에 보여 주는 상태. 사진·이미지는 넣지 않는다. */
+export type RemoteBoothState = {
+  step: 'start' | 'capture' | 'edit' | 'result';
+  cameraReady: boolean;
+  cut: number;
+  cuts: number;
+  countdown: number | null;
+  demo: boolean;
+  printReady: boolean;
+  printing: boolean;
+  result: string | null;
+  message: string | null;
+  styles: { id: string; name: string }[];
+  artStyle: string | null;
+  artWorking: boolean;
+};
+
+export type RemoteStateResponse = { boothOnline: boolean; updatedAt: string | null; state: RemoteBoothState | null };
+
 /** 실제 OpenAI 호출 누적(가짜 모델 제외). 토큰은 OpenAI 응답 usage 그대로. */
 export type StylizeUsage = {
   calls: number;

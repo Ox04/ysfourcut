@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRemoteBooth } from '../remote/useRemoteBooth';
 import { DEFAULT_DITHER_METHOD, type BleedModel, type StripOrientation } from '@ysfourcut/imaging';
-import { ApiError, api } from '../api/client';
+import { ApiError, api, flowReport, opsLog } from '../api/client';
 import { describeError } from '../api/contract';
 import { CameraPreview } from '../camera/CameraPreview';
 import { useCamera } from '../camera/useCamera';
 import { useCaptureSession } from '../camera/useCaptureSession';
 import { toPrintJobBitmap } from '../compose/printJobBitmap';
 import { useStripComposition } from '../compose/useStripComposition';
-import { useStylizedPhotos } from '../compose/useStylizedPhotos';
+import { photoToJpegBase64, useStylizedPhotos } from '../compose/useStylizedPhotos';
 import type { StylizeInfoResponse } from '../api/contract';
 import { usePrintJob } from '../print/usePrintJob';
 import { decideCleanup } from '../print/sessionCleanup';
@@ -47,6 +48,10 @@ type CleanupState = {
   status: 'idle' | 'running' | 'blocked';
   message: string | null;
 };
+
+
+/** 이 부스 화면(페이지)을 구분하는 짧은 번호. 회차 번호의 앞부분. */
+const PAGE_ID = crypto.randomUUID().slice(0, 8);
 
 export function BoothFlow({
   hostInstanceId = null,
@@ -114,7 +119,9 @@ export function BoothFlow({
     void api.stylizeInfo().then(setArtInfo, () => setArtInfo(null));
   }, [step, deviceRevision]);
   const activeArt = artInfo?.ready ? artStyle : null;
-  const art = useStylizedPhotos(shotUrls, activeArt, artRetry);
+  // 95번: 손님 한 회차 번호. 이 화면(페이지) 번호 + 촬영 세션 번호. 관리자 회차 화면이 이걸로 묶는다.
+  const flowId = `${PAGE_ID}-${capture.state.sessionId}`;
+  const art = useStylizedPhotos(shotUrls, activeArt, artRetry, flowId);
 
   // 프로필이 바뀌면 원본에서 다시 합성한다(합성 결과를 늘리거나 줄이지 않는다).
   const strip = useStripComposition({
@@ -171,6 +178,12 @@ export function BoothFlow({
     capture.start();
   }, [camera, capture]);
 
+  const onDemo = useCallback(() => {
+    setSessionDate(localDateString());
+    setDemoShot(true);
+    void capture.demo();
+  }, [capture]);
+
   /** 최종 비트맵을 그대로 PNG로 내려받는다. 서버로 보내는 것과 같은 픽셀이다. */
   const download = useCallback((url: string, name: string) => {
     // 문서에 붙인 뒤 눌러야 브라우저가 확실히 저장을 시작한다.
@@ -205,13 +218,33 @@ export function BoothFlow({
     if (!composition || !paper || strip.isComposing) return;
 
     setReprintArmed(false);
+    const clientJobId = crypto.randomUUID();
+    // 95번: 합성에 쓴 값과 출력 작업 번호를 회차에 남긴다(관리자가 같은 값으로 다시 합성·출력).
+    flowReport(flowId, {
+      step: 'compose',
+      status: 'ok',
+      message: `합성 완료${activeArt ? ` (그림체 ${activeArt})` : ' (사진 그대로)'}`,
+      settings: {
+        frame: settings.frame,
+        orientation,
+        brightness: settings.brightness,
+        contrast: settings.contrast,
+        caption: settings.caption,
+        dither: settings.dither,
+        sessionDate,
+        bleed: physicalBleed,
+        artStyle: activeArt,
+        cutCount: shotUrls.length,
+      },
+    });
+    flowReport(flowId, { step: 'print', status: 'info', message: `출력 접수 ${clientJobId.slice(0, 8)}`, jobId: clientJobId });
     print.start({
-      clientJobId: crypto.randomUUID(),
+      clientJobId,
       profileId: paper.profileId,
       profileRevision: paper.revision,
       bitmap: toPrintJobBitmap(composition.bitmap),
     });
-  }, [print, printer.paper, strip.composition, strip.isComposing]);
+  }, [print, printer.paper, strip.composition, strip.isComposing, flowId, activeArt, settings, orientation, sessionDate, physicalBleed, shotUrls.length]);
 
   /**
    * 확정된 실패 뒤의 재시도, 또는 완료 뒤의 명시적 다시 출력.
@@ -342,6 +375,85 @@ export function BoothFlow({
     };
   }, [print.state.failure, print.state.images, print.state.isPartial, print.state.status, printPhase]);
 
+  // 95번: 손님 화면에서 난 문제를 관리자 운영 로그로(글자만). 같은 문구는 opsLog가 10초에 한 번만 보낸다.
+  const cameraError = camera.status === 'error' ? camera.error?.message : null;
+  useEffect(() => {
+    if (cameraError) opsLog('error', 'camera', `카메라 오류: ${cameraError}`);
+  }, [cameraError]);
+  useEffect(() => {
+    if (capture.captureError) opsLog('error', 'capture', `촬영 오류: ${capture.captureError}`);
+  }, [capture.captureError]);
+  const artError = activeArt && art.status === 'error' ? (art.message ?? 'AI 변환 실패') : null;
+  useEffect(() => {
+    if (artError) opsLog('warn', 'stylize', `손님 화면 AI 변환 실패(${activeArt}): ${artError}`);
+  }, [artError, activeArt]);
+  const composeError = strip.error?.message ?? null;
+  useEffect(() => {
+    if (!composeError) return;
+    opsLog('error', 'compose', `합성 오류: ${composeError}`);
+    flowReport(flowId, { step: 'compose', status: 'error', message: `합성 오류: ${composeError}` });
+  }, [composeError, flowId]);
+  const printFailure = print.state.failure ? describeError(print.state.failure) : null;
+  useEffect(() => {
+    if (!printFailure) return;
+    opsLog('warn', 'print', `손님 화면 출력 실패 표시: ${printFailure}`);
+    flowReport(flowId, { step: 'print', status: 'error', message: `출력 실패: ${printFailure}` });
+  }, [printFailure, flowId]);
+  const printerError = printer.error ?? null;
+  useEffect(() => {
+    if (printerError) opsLog('warn', 'printer', `프린터 설정 읽기 실패: ${printerError}`);
+  }, [printerError]);
+
+  // 95번(운영자 요청): 찍은 컷 원본을 서버 보관함에 남긴다. 같은 사진은 한 번만 보낸다.
+  const uploadedRef = useRef(new Set<string>());
+  useEffect(() => {
+    capture.slots.forEach((slot, index) => {
+      const url = slot.imageUrl;
+      if (!url || uploadedRef.current.has(url)) return;
+      uploadedRef.current.add(url);
+      photoToJpegBase64(url, 1280)
+        .then((base64) => api.uploadPhoto(`cut-${index + 1}`, base64, { flowId, cut: index + 1 }))
+        .catch((e: unknown) => opsLog('warn', 'archive', `컷 ${index + 1} 원본을 보관함에 못 보냈어요`, String(e)));
+    });
+  }, [capture.slots, flowId]);
+
+  // 94번: 리모컨(토스 프론트·PC 브라우저). 화면 버튼과 같은 조건에서만 같은 동작을 한다.
+  useRemoteBooth(
+    {
+      step,
+      cameraReady: camera.status === 'ready',
+      cut: capture.state.targetCut ?? Math.min(filled + 1, capture.slots.length),
+      cuts: demoShot ? 1 : capture.slots.length,
+      countdown: capture.state.status === 'countdown' ? capture.state.secondsLeft : null,
+      demo: demoShot,
+      printReady,
+      printing: print.isPrinting,
+      result: step === 'result' ? result.state : null,
+      message: step === 'result' ? (result.failureMessage ?? null) : (previewMessage ?? null),
+      styles: artInfo?.ready ? artInfo.styles.map(({ id, name }) => ({ id, name })) : [],
+      artStyle: activeArt,
+      artWorking: art.status === 'working',
+    },
+    {
+      start: () => step === 'start' && cleanup.status === 'idle' && onStart(),
+      demo: () => step === 'start' && cleanup.status === 'idle' && camera.status === 'ready' && onDemo(),
+      style: (id) => step === 'edit' && artInfo?.ready && setArtStyle(id && id !== 'photo' ? id : null),
+      retake: () => {
+        if (step !== 'edit') return;
+        setDemoShot(false);
+        capture.retakeAll();
+      },
+      print: () => {
+        if (step === 'edit' && printReady) submitPrint();
+        else if (step === 'result' && !print.isPrinting) onReprint();
+      },
+      home: () => {
+        if (step === 'capture') capture.cancel();
+        else if (step === 'edit' || step === 'result') void endSession();
+      },
+    },
+  );
+
   const resultNotice = print.state.status?.simulation?.injectedFault
     ? `이 작업에는 모의 오류(${print.state.status.simulation.injectedFault})가 주입돼 있었어요. 실제 장치 상태가 아니에요.`
     : reprintArmed
@@ -398,11 +510,7 @@ export function BoothFlow({
                 variant="quiet"
                 className="booth-flow__demo"
                 disabled={camera.status !== 'ready'}
-                onClick={() => {
-                  setSessionDate(localDateString());
-                  setDemoShot(true);
-                  void capture.demo();
-                }}
+                onClick={onDemo}
               >
                 데모 촬영
               </Button>
