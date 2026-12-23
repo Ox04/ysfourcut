@@ -26,6 +26,7 @@
 | 93 | done | tasks/handoffs/93.md — AI 그림체(OpenAI 이미지 편집, 관리자가 켤 때만) 5종 + 노트북 관리자 화면(#admin, 실험실에서 5종 생성·바로 출력). 웹 부스 편집 화면에서 선택. 토스 프론트 리모컨은 다음으로. |
 | 94 | partial | tasks/handoffs/94.md — 노트북 부스 리모컨(#remote, 토스 프론트 WebView). 브라우저로 찍기→출력→처음으로 확인, 기기 설치는 미확인. |
 | 95 | done | tasks/handoffs/95.md — 관리자 운영 패널(로그 파일·작업 단계·다시 출력·부스 제어·세션)과 이미지 보관함(원본 컷·AI·출력 PNG·비트맵, 운영자가 직접 삭제). |
+| 96 | done | tasks/handoffs/96.md — 운영 중 오류 상황 대비(회차 유실·동시 읽기·파일 손상·재시작 재연결·중복 출력·요청 시간 제한) + 테스트 서버 16·웹 14. |
 | 99 | on_demand | 원인 불명 실패가 있을 때만 |
 
 상태는 pending / in_progress / done / partial / blocked / deferred / on_demand를 사용한다. 실제 작업을 시작하거나 끝낼 때만 갱신한다. 환경 때문에 일부 검증이 남으면 done으로 덮지 않고 partial/blocked와 정확한 사유를 적는다.

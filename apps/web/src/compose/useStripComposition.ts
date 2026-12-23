@@ -236,6 +236,16 @@ export function useStripComposition(input: UseStripCompositionInput) {
     dispatch(requestCompose(queueRef.current, job));
   }, [job, dispatch, clearApplied]);
 
+  // 합성이 한 번 실패하면(작업자 일시 오류·사진 읽기 실패) 같은 입력으로 한 번만 스스로 다시 해 본다.
+  // 그래도 실패하면 오류를 그대로 보여 준다(무한 반복하지 않음).
+  const retriedFor = useRef<QueueInput | null>(null);
+  useEffect(() => {
+    if (error === null || job === null || retriedFor.current === job) return;
+    retriedFor.current = job;
+    const timer = setTimeout(() => dispatch(requestCompose(queueRef.current, job)), 800);
+    return () => clearTimeout(timer);
+  }, [error, job, dispatch]);
+
   return useMemo(
     () => ({ composition, isComposing: busy, error }),
     [composition, busy, error],

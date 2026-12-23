@@ -37,8 +37,14 @@ export async function stylizePhoto(imageUrl: string, styleId: string, signal?: A
   return URL.createObjectURL(new Blob([bytes], { type: response.mimeType }));
 }
 
+/** 한 번의 변환을 기다리는 최대 시간(호스트의 OpenAI 제한 180초 + 여유). */
+export const STYLIZE_TIMEOUT_MS = 200_000;
+
 export function stylizeErrorMessage(error: unknown): string {
   if (error instanceof ApiError) return describeError(error.detail);
+  if (error instanceof DOMException && error.name === 'TimeoutError') {
+    return '그림 변환이 너무 오래 걸려 멈췄어요. "사진 그대로"로 출력하거나 다시 시도해 주세요.';
+  }
   return '그림으로 바꾸지 못했어요. 잠시 뒤 다시 시도해 주세요.';
 }
 
@@ -58,12 +64,14 @@ export function useStylizedPhotos(photoUrls: (string | null)[], styleId: string 
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
+    // 호스트가 멈춰도 손님이 영원히 기다리지 않게(호스트의 OpenAI 제한 180초 + 여유).
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(STYLIZE_TIMEOUT_MS)]);
     void Promise.all(
       photoUrls.map(async (url, index) => {
         const cacheKey = `${styleId}|${url}`;
         const hit = cache.current.get(cacheKey);
         if (hit) return hit;
-        const styled = await stylizePhoto(url as string, styleId as string, controller.signal, flowId ? { flowId, cut: index + 1 } : undefined);
+        const styled = await stylizePhoto(url as string, styleId as string, signal, flowId ? { flowId, cut: index + 1 } : undefined);
         cache.current.set(cacheKey, styled);
         return styled;
       }),

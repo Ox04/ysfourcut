@@ -136,7 +136,7 @@ export function EditScreen({
               label="그림체"
               options={[{ value: 'photo', label: '사진 그대로' }, ...art.styles.map((s) => ({ value: s.id, label: s.name }))]}
               value={art.value ?? 'photo'}
-              disabled={busy || art.working}
+              disabled={busy}
               onChange={(value) => art.onChange(value === 'photo' ? null : value)}
             />
             <p className="edit__note">

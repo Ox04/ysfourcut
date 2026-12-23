@@ -18,6 +18,27 @@ export function resolveIdleTimeoutMs(search: string, isDev: boolean): number {
   return Math.min(600, Math.max(5, Math.round(seconds))) * 1000;
 }
 
+/**
+ * 유휴 정리를 켤지. 찍은 사진이나 결과가 있을 때만 켜고, 촬영·출력 중, 정리가 막혔을 때,
+ * AI 변환·합성을 기다리는 동안(손님이 화면만 보며 기다림)에는 끈다.
+ */
+export function isIdleArmed(input: {
+  filled: number;
+  printPhase: string;
+  isCapturing: boolean;
+  isPrinting: boolean;
+  cleanupIdle: boolean;
+  waiting: boolean;
+}): boolean {
+  return (
+    (input.filled > 0 || input.printPhase === 'rendered' || input.printPhase === 'failed') &&
+    !input.isCapturing &&
+    !input.isPrinting &&
+    input.cleanupIdle &&
+    !input.waiting
+  );
+}
+
 const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'wheel'] as const;
 
 export function useIdleTimeout(enabled: boolean, timeoutMs: number, onIdle: () => void): void {

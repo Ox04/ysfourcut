@@ -21,23 +21,31 @@ public sealed class FakePrinterSwitch
             _on = available && file is not null && File.Exists(file)
                 && System.Text.Json.JsonDocument.Parse(File.ReadAllText(file)).RootElement.GetProperty("fake").GetBoolean();
         }
-        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
+            or KeyNotFoundException or InvalidOperationException)
         {
-            _on = false; // 깨진 파일이면 실물 출력(꺼짐)으로 시작한다.
+            _on = false; // 깨졌거나 못 읽는 파일이면 실물 출력(꺼짐)으로 시작한다.
         }
     }
 
     public bool Available { get; }
 
+    /// <summary>
+    /// 켬/끔. 파일에 먼저 쓰고 성공해야 바꾼다. 못 쓰면 IOException/UnauthorizedAccessException을 던지고 상태는 그대로다.
+    /// </summary>
     public bool On
     {
         get => _on;
         set
         {
-            _on = Available && value;
-            if (_file is null) return;
-            Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
-            File.WriteAllText(_file, _on ? "{\"fake\":true}" : "{\"fake\":false}");
+            var next = Available && value;
+            if (_file is not null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+                File.WriteAllText(_file, next ? "{\"fake\":true}" : "{\"fake\":false}");
+            }
+
+            _on = next;
         }
     }
 }
@@ -48,13 +56,29 @@ public sealed class FakePrinterSwitch
 /// </summary>
 public sealed class PrinterFeed
 {
-    private (long Seq, string? JobId) _last;
+    private const int Keep = 20;
+    private readonly object _gate = new();
+    private readonly List<(long Seq, string JobId)> _recent = [];
+    private long _seq;
 
-    public (long Seq, string? JobId) Last => _last;
+    public long Seq
+    {
+        get { lock (_gate) return _seq; }
+    }
 
     public void Push(string clientJobId)
     {
-        lock (this) _last = (_last.Seq + 1, clientJobId);
+        lock (_gate)
+        {
+            _recent.Add((++_seq, clientJobId));
+            if (_recent.Count > Keep) _recent.RemoveAt(0);
+        }
+    }
+
+    /// <summary>after 다음 출력들(오래된 것부터). 1초 사이에 두 장이 나와도 둘 다 받는다.</summary>
+    public (long Seq, IReadOnlyList<(long Seq, string JobId)> Items) After(long after)
+    {
+        lock (_gate) return (_seq, [.. _recent.Where(r => r.Seq > after)]);
     }
 }
 

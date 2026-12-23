@@ -70,8 +70,9 @@ public sealed class VirtualReceiptPrinter(
             return PrinterBackendResult.Failure(
                 ErrorCodes.RenderTimeout, "가상 출력이 제한 시간을 넘겼습니다.", request.AppearanceSeed);
         }
-        catch (Exception ex) when (ex is IOException or EndOfStreamException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or EndOfStreamException or InvalidOperationException or System.Text.Json.JsonException)
         {
+            // worker가 깨진 응답을 보내도 '렌더 실패'로 끝낸다(실물 모드에서 '결과 불명'으로 번지지 않게).
             logger.LogWarning("렌더 worker 통신 실패: {Reason}", ex.GetType().Name);
             return PrinterBackendResult.Failure(
                 ErrorCodes.VirtualRenderFailed, "가상 출력에 실패했습니다.", request.AppearanceSeed);

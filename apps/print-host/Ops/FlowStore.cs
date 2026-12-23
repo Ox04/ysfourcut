@@ -60,13 +60,15 @@ public sealed partial class FlowStore
         _archive = archive;
         _clock = clock;
         _ops = ops;
-        foreach (var (_, path) in archive.FindAll("flow-*.json").Take(MaxFlows))
+        // 가장 최근에 고친 회차부터(이름 순이 아니라 파일 시각 순) 300개만 메모리에 올린다.
+        foreach (var path in archive.FindAll("flow-*.json").Select(x => x.Path)
+                     .OrderByDescending(File.GetLastWriteTimeUtc).Take(MaxFlows))
         {
             try
             {
                 if (JsonSerializer.Deserialize<FlowRecord>(File.ReadAllBytes(path), Json) is { } flow) _flows[flow.Id] = flow;
             }
-            catch (Exception ex) when (ex is IOException or JsonException)
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
             {
                 ops.Warn("flow", "깨진 회차 기록을 건너뜀", null, null, Path.GetFileName(path));
             }
@@ -88,14 +90,18 @@ public sealed partial class FlowStore
                 _flows.Remove(gone);
             }
 
-            return [.. _flows.Values.OrderByDescending(f => f.UpdatedAt).Take(limit)];
+            return [.. _flows.Values.OrderByDescending(f => f.UpdatedAt).Take(limit).Select(Snapshot)];
         }
     }
 
     public FlowRecord? Find(string id)
     {
-        lock (_gate) return _flows.GetValueOrDefault(id);
+        lock (_gate) return _flows.TryGetValue(id, out var flow) ? Snapshot(flow) : null;
     }
+
+    // 잠금 밖에서 직렬화해도 부스 갱신과 부딪치지 않게 복사본을 돌려준다.
+    private static FlowRecord Snapshot(FlowRecord flow) =>
+        JsonSerializer.Deserialize<FlowRecord>(JsonSerializer.SerializeToUtf8Bytes(flow, Json), Json)!;
 
     /// <summary>기록을 고치고 파일에 쓴다. 회차가 없으면 만든다.</summary>
     public FlowRecord Update(string id, string? session, Action<FlowRecord> change, string step, string level, string text, bool byAdmin = false)
@@ -105,9 +111,10 @@ public sealed partial class FlowStore
             var now = _clock.GetUtcNow();
             if (!_flows.TryGetValue(id, out var flow))
             {
-                flow = new FlowRecord { Id = id, Day = now.ToLocalTime().ToString("yyyy-MM-dd"), CreatedAt = now, Session = OpsLog.Short(session) };
+                // 가장 오래된 회차부터 메모리에서 뺀다(파일은 보관함에 남음). 새 회차는 빼지 않게 넣기 전에 정리한다.
+                while (_flows.Count >= MaxFlows) _flows.Remove(_flows.Values.MinBy(f => f.UpdatedAt)!.Id);
+                flow = new FlowRecord { Id = id, Day = now.ToLocalTime().ToString("yyyy-MM-dd"), CreatedAt = now, UpdatedAt = now, Session = OpsLog.Short(session) };
                 _flows[id] = flow;
-                while (_flows.Count > MaxFlows) _flows.Remove(_flows.Values.MinBy(f => f.UpdatedAt)!.Id);
             }
 
             change(flow);
@@ -167,9 +174,15 @@ public static class FlowStylize
 
             return (image, mime);
         }
-        catch (Exception ex) when (tracked && ex is Stylize.StylizeException or OperationCanceledException)
+        catch (Exception ex) when (tracked)
         {
-            var reason = ex is OperationCanceledException ? "취소됨(화면이 요청을 거둠)" : ex.Message;
+            // 어떤 실패든 컷을 'working'에 남기지 않는다(관리자가 다시 할 수 있게).
+            var reason = ex switch
+            {
+                OperationCanceledException => "취소됨(화면이 요청을 거둠)",
+                Stylize.StylizeException => ex.Message,
+                _ => $"예상 못 한 오류({ex.GetType().Name})",
+            };
             flows.Update(flowId!, session, f =>
             {
                 var c = flows.Cut(f, cut!.Value);

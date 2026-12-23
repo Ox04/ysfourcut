@@ -50,18 +50,28 @@ public sealed class OpsLog
     private void LoadTail()
     {
         if (_path is null || !File.Exists(_path)) return;
+        IEnumerable<string> lines;
         try
         {
-            foreach (var line in File.ReadLines(_path).TakeLast(MaxEntries))
+            lines = File.ReadLines(_path).TakeLast(MaxEntries).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // 못 읽어도 서버는 뜬다.
+        }
+
+        foreach (var line in lines)
+        {
+            try
             {
+                // 전원이 나가 반쪽 줄이 생겨도 그 줄만 건너뛴다(뒤의 새 기록·순번을 잃지 않게).
                 if (JsonSerializer.Deserialize<OpsEntry>(line, Json) is not { } e) continue;
                 _entries.AddLast(e);
                 _seq = Math.Max(_seq, e.Seq);
             }
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            // 깨진 줄이 있어도 서버는 뜬다. 읽은 데까지만 쓴다.
+            catch (JsonException)
+            {
+            }
         }
     }
 

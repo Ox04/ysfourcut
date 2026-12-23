@@ -53,9 +53,11 @@ public sealed class OpsApiTests
         await WaitForAsync(client, newId, "rendered");
 
         // 가짜 프린터 창은 서버 알림으로 받는다: 손님 출력과 관리자 다시 출력 모두 같은 길.
-        var feed = await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/printer/feed"));
-        Assert.Equal(2, feed.GetProperty("seq").GetInt64());
-        Assert.Equal(newId, feed.GetProperty("clientJobId").GetString());
+        var now = await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/printer/feed"));
+        Assert.Equal(2, now.GetProperty("seq").GetInt64());
+        Assert.Equal(0, now.GetProperty("jobs").GetArrayLength()); // after 없이 = 지금 순번만
+        var feed = await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/printer/feed?after=0"));
+        Assert.Equal([jobId, newId], feed.GetProperty("jobs").EnumerateArray().Select(j => j.GetProperty("clientJobId").GetString()));
 
         var badTarget = await client.PostAsync(
             $"/api/admin/jobs/{jobId}/reprint", PrintHostFactory.JsonBody(new { schemaVersion = 1, target = "laser" }));

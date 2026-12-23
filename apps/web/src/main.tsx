@@ -5,7 +5,8 @@ import './styles/booth.css';
 import './styles/print-font.css';
 import { createRoot } from 'react-dom/client';
 import App from './App';
-import { opsLog } from './api/client';
+import { api, opsLog, takeBootstrapCodeFromLocation } from './api/client';
+import { RECONNECTED_MESSAGE } from './api/reconnect';
 import { PrinterWindow } from './admin/PrinterWindow';
 
 // 95번: 화면에서 잡히지 않은 오류를 관리자 운영 로그로 보낸다.
@@ -27,7 +28,14 @@ const DesignSystemDemo = import.meta.env.DEV
   ? lazy(() => import('./ds/DesignSystemDemo'))
   : null;
 
-createRoot(rootElement).render(
+// 부스가 숨은 iframe으로 세션만 새로 받는 길(silentReconnect). 화면은 그리지 않는다.
+if (window.location.hash.startsWith('#reconnect')) {
+  const code = takeBootstrapCodeFromLocation(window.location, window.history);
+  void (code ? api.bootstrap(code) : Promise.reject(new Error('no code'))).then(
+    () => window.parent.postMessage(RECONNECTED_MESSAGE, window.location.origin),
+    () => undefined,
+  );
+} else createRoot(rootElement).render(
   <StrictMode>
     {designDemo && DesignSystemDemo ? (
       <Suspense fallback={null}>

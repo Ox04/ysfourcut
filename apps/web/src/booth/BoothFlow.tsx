@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRemoteBooth } from '../remote/useRemoteBooth';
 import { DEFAULT_DITHER_METHOD, type BleedModel, type StripOrientation } from '@ysfourcut/imaging';
-import { ApiError, api, flowReport, opsLog } from '../api/client';
+import { ApiError, api, flowReport, isSessionLost, opsLog } from '../api/client';
+import { reconnect, silentReconnect } from '../api/reconnect';
 import { describeError } from '../api/contract';
 import { CameraPreview } from '../camera/CameraPreview';
 import { useCamera } from '../camera/useCamera';
@@ -19,7 +20,7 @@ import { CaptureScreen } from './CaptureScreen';
 import { EditScreen } from './EditScreen';
 import { ResultScreen } from './ResultScreen';
 import { StartScreen } from './StartScreen';
-import { useIdleTimeout, resolveIdleTimeoutMs } from './useIdleTimeout';
+import { isIdleArmed, useIdleTimeout, resolveIdleTimeoutMs } from './useIdleTimeout';
 import { usePrinterProfile } from './usePrinterProfile';
 import { useVirtualFault } from './useVirtualFault';
 
@@ -51,7 +52,7 @@ type CleanupState = {
 
 
 /** 이 부스 화면(페이지)을 구분하는 짧은 번호. 회차 번호의 앞부분. */
-const PAGE_ID = crypto.randomUUID().slice(0, 8);
+const PAGE_ID = Math.random().toString(36).slice(2, 10).padEnd(8, '0');
 
 export function BoothFlow({
   hostInstanceId = null,
@@ -77,11 +78,14 @@ export function BoothFlow({
   // 셀카처럼 좌우를 뒤집어 보여 준다. 캡처도 같은 규칙을 쓴다.
   const mirrored = true;
   const capture = useCaptureSession(videoRef, { mirrored });
-  const printer = usePrinterProfile(deviceRevision);
+  const print = usePrintJob();
+  // 다른 화면(관리자)에서 프로필을 바꾸면 출력이 PROFILE_CHANGED로 거절된다. 그때 프로필을 다시 읽어
+  // 새 폭으로 다시 합성하게 한다(안 그러면 같은 거절이 계속된다). 거절된 시도마다 한 번 읽는다.
+  const profileReload = print.state.failure?.code === 'PROFILE_CHANGED' ? print.state.attempt : 0;
+  const printer = usePrinterProfile(deviceRevision * 1000 + profileReload);
   // 실물 감열지는 점이 번진다. 가상 출력에는 번짐이 없으므로 일반 디더링을 쓴다.
   const physicalBleed = printer.paper?.printerMode === 'physical' ? bleed : null;
   const virtualFault = useVirtualFault(deviceRevision);
-  const print = usePrintJob();
 
   const [settings, setSettings] = useState<EditSettings>(DEFAULT_SETTINGS);
   const [sessionDate, setSessionDate] = useState(localDateString);
@@ -114,10 +118,23 @@ export function BoothFlow({
   const [artInfo, setArtInfo] = useState<StylizeInfoResponse | null>(null);
   const [artStyle, setArtStyle] = useState<string | null>(null);
   const [artRetry, setArtRetry] = useState(0);
+  // 96번: 서버를 다시 켜서 세션이 사라지면 페이지를 다시 열지 않고 세션만 새로 받는다(손님 사진 유지).
+  const [connection, setConnection] = useState<'ok' | 'reconnecting' | 'lost'>('ok');
+  const onSessionLost = useCallback(() => {
+    setConnection((current) => (current === 'ok' ? 'reconnecting' : current));
+    void silentReconnect().then((ok) => {
+      setConnection(ok ? 'ok' : 'lost');
+      opsLog(ok ? 'info' : 'error', 'session', ok ? '부스가 서버 재시작 뒤 세션을 다시 받았어요' : '부스가 서버에 다시 연결하지 못했어요');
+    });
+  }, []);
+
   useEffect(() => {
     if (step !== 'edit') return;
-    void api.stylizeInfo().then(setArtInfo, () => setArtInfo(null));
-  }, [step, deviceRevision]);
+    void api.stylizeInfo().then(setArtInfo, (e: unknown) => {
+      setArtInfo(null);
+      if (isSessionLost(e)) onSessionLost();
+    });
+  }, [step, deviceRevision, connection, onSessionLost]);
   const activeArt = artInfo?.ready ? artStyle : null;
   // 95번: 손님 한 회차 번호. 이 화면(페이지) 번호 + 촬영 세션 번호. 관리자 회차 화면이 이걸로 묶는다.
   const flowId = `${PAGE_ID}-${capture.state.sessionId}`;
@@ -316,13 +333,32 @@ export function BoothFlow({
       ),
     [],
   );
-  const idleArmed =
-    (filled > 0 || printPhase === 'rendered' || printPhase === 'failed') &&
-    !isCapturing &&
-    !print.isPrinting &&
-    cleanup.status === 'idle';
+  const idleArmed = isIdleArmed({
+    filled,
+    printPhase,
+    isCapturing,
+    isPrinting: print.isPrinting,
+    cleanupIdle: cleanup.status === 'idle',
+    // AI 변환·합성을 기다리며 화면만 보는 손님을 지우지 않는다.
+    waiting: art.status === 'working' || strip.isComposing,
+  });
 
   useIdleTimeout(idleArmed, idleTimeoutMs, () => void endSession());
+
+  // 정리가 막히면(서버 잠깐 끊김) 10초마다 스스로 다시 정리한다. 직원이 없어도 다음 손님을 받게.
+  useEffect(() => {
+    if (cleanup.status !== 'blocked') return;
+    const timer = window.setTimeout(() => void endSession(), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [cleanup.status, cleanup.message, endSession]);
+
+  // 출력이 세션 만료로 거절됐으면 세션을 새로 받는다(그 뒤 '다시 시도'는 새 작업 번호라 중복 없음).
+  const printFailureCode = print.state.failure?.code;
+  useEffect(() => {
+    if (printFailureCode !== 'SESSION_INVALID' && printFailureCode !== 'SESSION_REQUIRED') return;
+    const timer = window.setTimeout(onSessionLost, 0);
+    return () => window.clearTimeout(timer);
+  }, [printFailureCode, onSessionLost]);
 
   const previewMessage = activeArt && art.status === 'working'
     ? 'AI가 그림으로 바꾸는 중이에요. 30초쯤 걸려요…'
@@ -435,7 +471,12 @@ export function BoothFlow({
       artWorking: art.status === 'working',
     },
     {
-      start: () => step === 'start' && cleanup.status === 'idle' && onStart(),
+      start: () => {
+        if (step !== 'start') return;
+        // 정리가 막혀 있으면 리모컨의 시작으로 다시 정리한다(토스 화면에는 정리 버튼이 없다).
+        if (cleanup.status === 'blocked') void endSession();
+        else if (cleanup.status === 'idle') onStart();
+      },
       demo: () => step === 'start' && cleanup.status === 'idle' && camera.status === 'ready' && onDemo(),
       style: (id) => step === 'edit' && artInfo?.ready && setArtStyle(id && id !== 'photo' ? id : null),
       retake: () => {
@@ -452,6 +493,7 @@ export function BoothFlow({
         else if (step === 'edit' || step === 'result') void endSession();
       },
     },
+    onSessionLost,
   );
 
   const resultNotice = print.state.status?.simulation?.injectedFault
@@ -462,6 +504,14 @@ export function BoothFlow({
 
   return (
     <BoothShell step={step} device={device}>
+      {connection === 'lost' && (
+        <TicketPanel className="booth-flow__cleanup" title="서버와 연결이 끊겼어요">
+          <p role="alert">부스 프로그램(서버)이 꺼졌거나 다시 켜지는 중이에요. 몇 초마다 스스로 다시 연결해요.</p>
+          <Button variant="quiet" onClick={() => reconnect(null)}>
+            지금 다시 연결(화면 새로 열기)
+          </Button>
+        </TicketPanel>
+      )}
       {cleanup.status !== 'idle' && (
         <TicketPanel
           className="booth-flow__cleanup"

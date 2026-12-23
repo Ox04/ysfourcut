@@ -2,7 +2,7 @@
 // 서버 PNG는 인증 fetch로 받아 Blob URL로만 표시하고, 쓰지 않는 URL은 즉시 해제한다.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, api, fetchArtifactBlobUrl } from '../api/client';
+import { ApiError, api, fetchArtifactBlobUrl, isConnectionLoss } from '../api/client';
 import { SCHEMA_VERSION, type ArtifactKind, type PrintJobStatusResponse } from '../api/contract';
 import {
   CLIENT_ERROR_MESSAGES_KO,
@@ -21,9 +21,12 @@ import {
   type PrintTicket,
 } from './printJobMachine';
 
-/** ApiError(서버가 구조화된 오류를 돌려줌)와 응답 유실을 구분한다. */
-function toOutcome(error: unknown): CallOutcome<PrintJobStatusResponse> {
-  if (error instanceof ApiError) {
+/**
+ * 호스트가 판정한 거절과 응답 유실을 구분한다. 연결 끊김·시간 초과·프록시가 만든 오류·게이트웨이 오류는
+ * 호스트가 받았는지 모르므로 '유실'로 보고 같은 작업 번호로 상태를 다시 묻는다(새 번호로 다시 보내 두 장 나오는 것 방지).
+ */
+export function toOutcome(error: unknown): CallOutcome<PrintJobStatusResponse> {
+  if (error instanceof ApiError && !isConnectionLoss(error)) {
     return { kind: 'rejected', code: error.detail.code, message: error.detail.message };
   }
   return { kind: 'lost', message: CLIENT_ERROR_MESSAGES_KO.REQUEST_FAILED };

@@ -75,6 +75,17 @@ public sealed class PrintJobManager(
                 return new JobSubmission(existing, IsExisting: true);
             }
 
+            // 메모리에서 밀려났거나 서버를 다시 켠 뒤 같은 번호가 다시 오면 새로 출력하지 않는다(종이 두 장 방지).
+            if (records.TryRead(clientJobId) is { } previous)
+            {
+                error = new JobError(
+                    StatusCodes.Status409Conflict,
+                    ErrorCodes.JobIdConflict,
+                    $"이미 처리한 작업 번호예요(이전 상태 {previous.State}). 새로 출력하려면 새 작업 번호를 만들어 주세요.");
+                _ops.Warn("print", $"이미 처리한 작업 번호가 다시 와서 거부(이전 상태 {previous.State})", sessionId, clientJobId);
+                return null;
+            }
+
             if (_activeJobId is not null && _jobs.TryGetValue(_activeJobId, out var active) && active.QueueBusy)
             {
                 error = new JobError(
