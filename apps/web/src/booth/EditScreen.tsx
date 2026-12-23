@@ -112,6 +112,28 @@ export function EditScreen({
               </button>
             ))}
           </div>
+        ) : art?.working ? (
+          // 그림으로 바꾸는 동안: 찍은 컷 위로 빛이 차례로 지나가고 점이 움직인다(가만히 멈춘 화면처럼 안 보이게).
+          <div className="edit__stage edit__art-wait" role="status">
+            <div className="edit__art-cuts">
+              {slots
+                .filter((slot) => slot.imageUrl)
+                .map((slot, i) => (
+                  <div key={slot.index} className="edit__art-cut" style={{ animationDelay: `${i * 0.35}s` }}>
+                    <img src={slot.imageUrl ?? undefined} alt="" />
+                  </div>
+                ))}
+            </div>
+            <p className="edit__art-label">
+              {previewMessage}
+              <span className="edit__art-dots" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+            </p>
+            <p className="edit__art-sub">30초쯤 걸려요</p>
+          </div>
         ) : (
           <div className="edit__stage edit__stage--empty" role="status">
             <span>{previewMessage ?? (isComposing ? '네컷을 만드는 중이에요…' : '미리보기를 준비하고 있어요.')}</span>

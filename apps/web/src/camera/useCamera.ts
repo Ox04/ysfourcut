@@ -21,6 +21,35 @@ const IDEAL_CONSTRAINTS: MediaTrackConstraints = {
   height: { ideal: 960 },
 };
 
+// 장치 패널에서 고른 카메라. 이 브라우저에만 남는다(사진이 아니라 장치 번호).
+const CAMERA_KEY = 'ysfourcut-camera';
+export const CAMERA_CHANGED = 'ysfourcut-camera-changed';
+
+export function savedCameraId(): string | null {
+  try {
+    return localStorage.getItem(CAMERA_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** null이면 브라우저 기본 카메라. 부스 화면이 이벤트를 받아 시작 화면에서 바로 바꾼다. */
+export function chooseCamera(deviceId: string | null) {
+  try {
+    if (deviceId) localStorage.setItem(CAMERA_KEY, deviceId);
+    else localStorage.removeItem(CAMERA_KEY);
+  } catch {
+    // 저장이 막혀 있어도 이번 화면에서는 바꾼다.
+  }
+  window.dispatchEvent(new Event(CAMERA_CHANGED));
+}
+
+/** 고른 카메라가 빠졌거나 못 여는 경우: 기본 카메라로 다시 연다. */
+function isMissingDevice(error: unknown): boolean {
+  const name = (error as { name?: string } | null)?.name;
+  return name === 'OverconstrainedError' || name === 'NotFoundError';
+}
+
 function supportsCamera(): boolean {
   return typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
 }
@@ -61,7 +90,8 @@ export function useCamera() {
   }, []);
 
   const start = useCallback(
-    async (deviceId?: string) => {
+    async (requested?: string) => {
+      const deviceId = requested ?? savedCameraId() ?? undefined;
       if (!supportsCamera()) {
         setState((current) => ({
           ...current,
@@ -83,9 +113,14 @@ export function useCamera() {
       setState((current) => ({ ...current, status: 'starting', error: null, stream: null }));
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: deviceId ? { ...IDEAL_CONSTRAINTS, deviceId: { exact: deviceId } } : IDEAL_CONSTRAINTS,
-          audio: false,
+        const open = (id?: string) =>
+          navigator.mediaDevices.getUserMedia({
+            video: id ? { ...IDEAL_CONSTRAINTS, deviceId: { exact: id } } : IDEAL_CONSTRAINTS,
+            audio: false,
+          });
+        const stream = await open(deviceId).catch((error: unknown) => {
+          if (deviceId && isMissingDevice(error)) return open();
+          throw error;
         });
 
         // 그 사이 다른 시작·정리가 있었다면 이 스트림은 쓰지 않는다.
