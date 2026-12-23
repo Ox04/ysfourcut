@@ -1,7 +1,5 @@
 package com.example.booth;
 
-import android.util.Base64;
-
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -39,26 +37,19 @@ final class Host {
         return call("GET", "/api/printer-profile", null);
     }
 
-    JSONObject submit(String clientJobId, JSONObject profile, Strip.Result r) throws HostError {
+    /** 노트북 부스가 올린 상태(94번 리모컨 API): {boothOnline, state:{step, cut, countdown…}} */
+    JSONObject remoteState() throws HostError {
+        return call("GET", "/api/remote/state", null);
+    }
+
+    /** 리모컨 명령. 실행할지는 부스가 자기 화면 상태를 보고 정한다. */
+    void remoteSend(String command, String arg) throws HostError {
         try {
-            JSONObject bitmap = new JSONObject()
-                    .put("widthDots", r.width).put("heightDots", r.height)
-                    .put("strideBytes", (r.width + 7) / 8)
-                    .put("bitOrder", "msb-first").put("blackBit", 1)
-                    .put("dataBase64", Base64.encodeToString(r.packed(), Base64.NO_WRAP));
-            JSONObject body = new JSONObject().put("schemaVersion", 1).put("clientJobId", clientJobId)
-                    .put("profileId", profile.getString("profileId"))
-                    .put("profileRevision", profile.getString("revision"))
-                    .put("bitmap", bitmap);
-            // 같은 clientJobId는 서버가 같은 작업으로 돌려주므로 세션 재연결 후 한 번 더 보내도 두 장이 되지 않는다.
-            return call("POST", "/api/print-jobs", body);
+            call("POST", "/api/remote/commands", new JSONObject().put("schemaVersion", 1)
+                    .put("command", command).put("arg", arg == null ? JSONObject.NULL : arg));
         } catch (org.json.JSONException e) {
             throw new HostError("CLIENT", 0, e.getMessage());
         }
-    }
-
-    JSONObject job(String clientJobId) throws HostError {
-        return call("GET", "/api/print-jobs/" + clientJobId, null);
     }
 
     private JSONObject call(String method, String path, JSONObject body) throws HostError {

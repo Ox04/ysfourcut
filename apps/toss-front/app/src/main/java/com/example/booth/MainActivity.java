@@ -8,14 +8,10 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
-import android.graphics.RectF;
-import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -26,79 +22,64 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.WindowManager;
-import android.view.TextureView;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
-import java.util.UUID;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * 사진 부스 조작부 (iOS 앱처럼 보이고 움직이는 UI).
+ * 토스 프론트 = 노트북 부스 리모컨 (iOS 앱처럼 보이고 움직이는 네이티브 UI).
  *
- * - 메인: 큰 제목 + iOS 위젯 크기의 카드(중간 1개, 작은 4개) + 버튼 2개.
- *   인원·타이머 카드는 카드 안에서 바로 조작(스테퍼, 세그먼트).
- * - 카드를 누르면 iOS 시트가 아래에서 올라오고 뒤 화면은 작아지며 둥글어진다.
- *   손잡이를 아래로 끌거나 [완료]로 닫는다. 촬영은 화면 전체를 덮는 검은 화면.
+ * 노트북 부스 화면과 같은 단계(시작 → 촬영 → 편집 → 결과)를 위에 보여 주고, 지금 단계에 맞는 화면 하나만
+ * 아래에 띄운다. 상태는 PC 호스트의 GET /api/remote/state(부스가 올린 값)를 0.5초마다 물어서 그리고,
+ * 버튼은 POST /api/remote/commands로 명령만 보낸다. 실행할지는 부스가 자기 화면을 보고 정한다.
+ * 사진·카메라는 노트북에서만 다룬다. 기기 127.0.0.1:4317은 adb reverse로 PC 호스트에 이어진다.
+ *
  * - Device Owner면 잠금 모드(Lock Task)로 알림센터·최근 앱·다른 앱 실행을 막는다.
  * - 관리자: 큰 제목 "포토부스"를 2초 안에 5번 누르면 관리자 시트가 열린다.
- *
- * 촬영은 기기 카메라, 합성은 기기 안(Strip), 출력은 PC 호스트의 POST /api/print-jobs(Host).
  */
 public class MainActivity extends Activity {
 
-    // ---------------- 부스 설정값 ----------------
+    // 노트북 부스(BoothShell)의 단계와 같은 이름·순서
+    static final String[] STEP_IDS = {"start", "capture", "edit", "result"};
+    static final String[] STEP_LABELS = {"시작", "촬영", "편집", "결과"};
+    static final int ACCENT = 0xFFFF375F;
+    static final int POLL_MS = 500;
 
-    // 출력은 흑백 감열지라 프레임은 웹과 같은 두 가지(기본 구분선 / 영수증 점선 테두리)다.
-    static final String[] FRAMES = {"기본", "영수증"};
-    static final int[][] FRAME_COLORS = {{0xFFFFFFFF, 0xFFF2F2F7}, {0xFFFFFDF5, 0xFFF1EBDD}};
-    // 필터 = 웹과 같은 밝기·대비(-100~100) 묶음
-    static final String[] FILTERS = {"기본", "밝게", "선명하게", "부드럽게"};
-    static final int[][] FILTER_TONE = {{0, 0}, {20, 0}, {0, 30}, {12, -20}};
-    static final int[][] FILTER_COLORS = {
-            {0xFFD9D9D9, 0xFF4A4A4A}, {0xFFF5F5F5, 0xFF8A8A8A},
-            {0xFFFFFFFF, 0xFF1C1C1C}, {0xFFE8E8E8, 0xFF7A7A7A}};
-    static final int[] TIMERS = {3, 5, 10};
-
-    private int frameIndex = 0;
-    private int filterIndex = 0;
-    private int timerIndex = 0;
-    private int people = 2;
     private final Host host = new Host();
-
-    // ---------------- 화면 ----------------
-
     private final Handler main = new Handler(Looper.getMainLooper());
     private float density;
-    private int screenW, screenH;
+    private volatile boolean polling;
 
     private FrameLayout root;
     private FrameLayout homeWrap;
     private float homeRadius;
     private TextView dateLabel;
-    private final List<View> introViews = new ArrayList<>();
+    private TextView linkLabel;
+    private View linkDot;
+    private TextView errorLabel;
+    private StepBar stepBar;
+    private FrameLayout stage;
 
-    // 카드 안에서 바뀌는 것들
-    private TextView heroSummary;
-    private StripView frameCardStrip;
-    private TextView frameCardValue;
-    private SwatchCircle filterCardSwatch;
-    private TextView filterCardValue;
-    private TextView peopleNumber;
-    private TextView timerNumber;
+    /** 지금 띄운 단계 화면. 같은 화면이면 다시 만들지 않고 값만 바꾼다(애니메이션이 끊기지 않게). */
+    private String pageKey;
+    private Updater updater;
+    private int pageIndex = -1;
+
+    interface Updater {
+        void update(JSONObject state);
+    }
 
     private Sheet sheet; // 지금 열린 시트
 
@@ -113,7 +94,6 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         Ui.loadFonts(this);
-        loadDeviceSettings();
         // 홈 앱이라 부팅마다 열린다. 안드로이드가 재부팅 때 끄는 무선 디버깅을 다시 켜서
         // 페어링된 PC adb가 mDNS로 자동 재접속하게 한다. Wi-Fi가 붙기 전에 켜면 안드로이드가
         // 도로 끄므로 Wi-Fi가 붙을 때마다 다시 켠다.
@@ -126,15 +106,11 @@ public class MainActivity extends Activity {
                     new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(MainActivity.this::enableAdbWifi, 5000);
                 }
             });
-        if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.CAMERA}, 1);
-        }
         density = getResources().getDisplayMetrics().density;
-        screenW = getResources().getDisplayMetrics().widthPixels;
-        screenH = getResources().getDisplayMetrics().heightPixels;
         setContentView(buildHome());
-        root.post(this::playIntro);
+        render(null, null);
         tick();
+        startPolling();
     }
 
     private int dp(float v) {
@@ -142,7 +118,7 @@ public class MainActivity extends Activity {
     }
 
     // =====================================================================
-    // 메인 화면
+    // 메인 화면: 제목 + 연결 표시 + 단계 막대 + 지금 단계 화면
     // =====================================================================
 
     private View buildHome() {
@@ -160,285 +136,475 @@ public class MainActivity extends Activity {
         });
         root.addView(homeWrap, match());
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        scroll.setVerticalScrollBarEnabled(false);
-        homeWrap.addView(scroll, match());
-
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setClipChildren(false);
-        int side = dp(20);
-        col.setPadding(side, dp(30), side, dp(24));
-        scroll.addView(col);
+        col.setPadding(dp(20), dp(30), dp(20), dp(24));
+        homeWrap.addView(col, match());
 
-        // 큰 제목
         dateLabel = text("", 13, Ios.LABEL2, Ui.semibold);
         col.addView(dateLabel);
-        introViews.add(dateLabel);
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.setPadding(0, dp(4), 0, dp(18));
         TextView title = text("포토부스", 34, Ios.LABEL, Ui.bold);
         title.setLetterSpacing(-0.01f);
-        title.setPadding(0, dp(4), 0, dp(16));
         title.setOnClickListener(v -> onAdminTap());
-        col.addView(title);
-        introViews.add(title);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // 연결 표시 알약
+        LinearLayout pill = new LinearLayout(this);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(12), dp(7), dp(14), dp(7));
+        pill.setBackground(fill(Ios.CARD, 16));
+        linkDot = new View(this);
+        pill.addView(linkDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        linkLabel = text("", 13, Ios.LABEL2, Ui.semibold);
+        linkLabel.setPadding(dp(7), 0, 0, 0);
+        pill.addView(linkLabel);
+        titleRow.addView(pill);
+        col.addView(titleRow);
 
-        // 카드 크기: 2열, iOS 위젯 비율
-        int gap = dp(14);
-        int cardW = (screenW - 2 * side - gap) / 2;
-        int heroH = dp(150);
-        int fixed = dp(30) + dp(13) + dp(4) + dp(41) + dp(16) + heroH + 3 * gap + dp(56) + dp(24);
-        int smallH = Math.min(cardW, (screenH - fixed) / 2);
+        stepBar = new StepBar(this);
+        col.addView(stepBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(66)));
 
-        col.addView(buildHeroCard(), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heroH));
-        col.addView(space(gap));
-        col.addView(row(buildFrameCard(), buildFilterCard(), smallH, gap));
-        col.addView(space(gap));
-        col.addView(row(buildPeopleCard(), buildTimerCard(), smallH, gap));
-        col.addView(space(gap));
-        col.addView(row(
-                bigTextButton(Ui.G_QUESTION, "사용 방법", Ios.BLUE, this::openHelp),
-                bigTextButton(Ui.G_BELL, "직원 호출", Ios.RED, this::openStaff),
-                dp(56), gap));
+        stage = new FrameLayout(this);
+        stage.setClipChildren(false);
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        sl.topMargin = dp(18);
+        col.addView(stage, sl);
 
-        refreshCards();
+        errorLabel = text("", 14, Ios.RED, Ui.medium);
+        errorLabel.setGravity(Gravity.CENTER);
+        errorLabel.setPadding(0, dp(10), 0, 0);
+        errorLabel.setVisibility(View.GONE);
+        col.addView(errorLabel);
         return root;
     }
 
-    private LinearLayout row(View a, View b, int height, int gap) {
-        LinearLayout r = new LinearLayout(this);
-        r.setClipChildren(false);
-        LinearLayout.LayoutParams la = new LinearLayout.LayoutParams(0, height, 1f);
-        LinearLayout.LayoutParams lb = new LinearLayout.LayoutParams(0, height, 1f);
-        lb.leftMargin = gap;
-        r.addView(a, la);
-        r.addView(b, lb);
-        return r;
-    }
+    // ---------------- 상태 받기 ----------------
 
-    private View space(int h) {
-        View v = new View(this);
-        v.setLayoutParams(new LinearLayout.LayoutParams(1, h));
-        return v;
-    }
-
-    /** iOS 위젯 카드: 흰 바탕, 모서리 22dp */
-    private FrameLayout card(int color) {
-        FrameLayout c = new FrameLayout(this);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(dp(22));
-        c.setBackground(g);
-        c.setPadding(dp(16), dp(15), dp(16), dp(15));
-        c.setClipChildren(false);
-        introViews.add(c);
-        return c;
-    }
-
-    /** 카드 왼쪽 위 머리글: 작은 심볼 + 색 글씨 (iOS 위젯 머리글) */
-    private LinearLayout cardHeader(int glyph, int color, String label) {
-        LinearLayout h = new LinearLayout(this);
-        h.setGravity(Gravity.CENTER_VERTICAL);
-        GlyphView g = new GlyphView(this, glyph, color);
-        h.addView(g, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        TextView t = text(label, 15, color, Ui.semibold);
-        t.setPadding(dp(5), 0, 0, 0);
-        h.addView(t);
-        h.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
-        return h;
-    }
-
-    // ---------------- 촬영 카드 (중간 위젯) ----------------
-
-    private View buildHeroCard() {
-        FrameLayout c = card(Color.TRANSPARENT);
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFFFF375F, 0xFFFF6B3D, 0xFFFF9F0A});
-        g.setCornerRadius(dp(22));
-        c.setBackground(g);
-        c.setPadding(dp(20), dp(18), dp(20), dp(18));
-
-        LinearLayout head = new LinearLayout(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        GlyphView cam = new GlyphView(this, Ui.G_CAMERA, 0xE6FFFFFF);
-        head.addView(cam, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        TextView ht = text("노트북 부스 리모컨", 15, 0xE6FFFFFF, Ui.semibold);
-        ht.setPadding(dp(5), 0, 0, 0);
-        head.addView(ht);
-        c.addView(head, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
-
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.VERTICAL);
-        TextView big = text("촬영 시작", 30, Color.WHITE, Ui.bold);
-        big.setLetterSpacing(-0.01f);
-        bottom.addView(big);
-        heroSummary = text("", 15, 0xD9FFFFFF, Ui.medium);
-        heroSummary.setPadding(0, dp(6), 0, 0);
-        bottom.addView(heroSummary);
-        c.addView(bottom, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START));
-
-        ShutterView shutter = new ShutterView(this);
-        c.addView(shutter, new FrameLayout.LayoutParams(dp(78), dp(78), Gravity.END | Gravity.CENTER_VERTICAL));
-
-        // 94번: 촬영은 노트북 웹캠으로 한다. 이 카드는 리모컨을 연다(기기 카메라 촬영 openShoot는 남겨 둔다).
-        Ui.pressable(c, 0.97f, () -> startActivity(new android.content.Intent(this, RemoteActivity.class)));
-        return c;
-    }
-
-    // ---------------- 작은 카드들 ----------------
-
-    private View buildFrameCard() {
-        FrameLayout c = card(Ios.CARD);
-        c.addView(cardHeader(Ui.G_FRAME, Ios.PURPLE, "프레임"));
-        frameCardStrip = new StripView(this);
-        frameCardStrip.setShadowed(true);
-        c.addView(frameCardStrip, new FrameLayout.LayoutParams(dp(50), dp(104), Gravity.END | Gravity.TOP));
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.VERTICAL);
-        frameCardValue = text("", 24, Ios.LABEL, Ui.bold);
-        bottom.addView(frameCardValue);
-        TextView hint = text("눌러서 바꾸기", 13, Ios.LABEL2, Ui.medium);
-        hint.setPadding(0, dp(3), 0, 0);
-        bottom.addView(hint);
-        c.addView(bottom, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START));
-        Ui.pressable(c, 0.96f, this::openFrames);
-        return c;
-    }
-
-    private View buildFilterCard() {
-        FrameLayout c = card(Ios.CARD);
-        c.addView(cardHeader(Ui.G_SPARKLE, Ios.ORANGE, "필터"));
-        filterCardSwatch = new SwatchCircle(this);
-        c.addView(filterCardSwatch, new FrameLayout.LayoutParams(dp(62), dp(62), Gravity.END | Gravity.TOP));
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.VERTICAL);
-        filterCardValue = text("", 24, Ios.LABEL, Ui.bold);
-        bottom.addView(filterCardValue);
-        TextView hint = text("눌러서 바꾸기", 13, Ios.LABEL2, Ui.medium);
-        hint.setPadding(0, dp(3), 0, 0);
-        bottom.addView(hint);
-        c.addView(bottom, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START));
-        Ui.pressable(c, 0.96f, this::openFilters);
-        return c;
-    }
-
-    private View buildPeopleCard() {
-        FrameLayout c = card(Ios.CARD);
-        c.addView(cardHeader(Ui.G_PERSON, Ios.GREEN, "인원"));
-        LinearLayout mid = new LinearLayout(this);
-        mid.setGravity(Gravity.BOTTOM);
-        peopleNumber = text("", 52, Ios.LABEL, Ui.heavy);
-        mid.addView(peopleNumber);
-        TextView unit = text("명", 20, Ios.LABEL2, Ui.semibold);
-        unit.setPadding(dp(3), 0, 0, dp(8));
-        mid.addView(unit);
-        FrameLayout.LayoutParams ml = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START | Gravity.CENTER_VERTICAL);
-        ml.topMargin = dp(4);
-        c.addView(mid, ml);
-        Ios.Stepper st = new Ios.Stepper(this, people, 1, 6, v -> {
-            if (v == Integer.MIN_VALUE) {
-                shake(peopleNumber);
-                return;
+    private void startPolling() {
+        polling = true;
+        Thread t = new Thread(() -> {
+            while (polling) {
+                JSONObject r = null;
+                String err = null;
+                try {
+                    r = host.remoteState();
+                } catch (Host.HostError e) {
+                    err = e.getMessage();
+                }
+                final JSONObject fr = r;
+                final String fe = err;
+                main.post(() -> render(fr, fe));
+                SystemClock.sleep(POLL_MS);
             }
-            int dir = v > people ? 1 : -1;
-            people = v;
-            roll(peopleNumber, String.valueOf(v), dir);
-            refreshCards();
-        });
-        c.addView(st, new FrameLayout.LayoutParams(dp(94), dp(32), Gravity.BOTTOM | Gravity.START));
-        peopleNumber.setText(String.valueOf(people));
-        return c;
+        }, "remote-poll");
+        t.setDaemon(true);
+        t.start();
     }
 
-    private View buildTimerCard() {
-        FrameLayout c = card(Ios.CARD);
-        c.addView(cardHeader(Ui.G_TIMER, Ios.INDIGO, "타이머"));
-        LinearLayout mid = new LinearLayout(this);
-        mid.setGravity(Gravity.BOTTOM);
-        timerNumber = text("", 52, Ios.LABEL, Ui.heavy);
-        mid.addView(timerNumber);
-        TextView unit = text("초", 20, Ios.LABEL2, Ui.semibold);
-        unit.setPadding(dp(3), 0, 0, dp(8));
-        mid.addView(unit);
-        FrameLayout.LayoutParams ml = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START | Gravity.CENTER_VERTICAL);
-        ml.topMargin = dp(4);
-        c.addView(mid, ml);
-        String[] items = new String[TIMERS.length];
-        for (int i = 0; i < TIMERS.length; i++) items[i] = TIMERS[i] + "초";
-        Ios.Segmented seg = new Ios.Segmented(this, items, timerIndex, i -> {
-            int dir = i > timerIndex ? 1 : -1;
-            timerIndex = i;
-            roll(timerNumber, String.valueOf(TIMERS[i]), dir);
-            refreshCards();
-        });
-        c.addView(seg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(32), Gravity.BOTTOM));
-        timerNumber.setText(String.valueOf(TIMERS[timerIndex]));
-        return c;
-    }
+    private void render(JSONObject r, String hostError) {
+        JSONObject state = r != null && r.optBoolean("boothOnline") ? r.optJSONObject("state") : null;
+        if (hostError != null) setLink(Ios.GRAY, "노트북 연결 중");
+        else if (r == null) setLink(Ios.GRAY, "연결 확인 중");
+        else if (state == null) setLink(Ios.ORANGE, "부스 화면 대기");
+        else setLink(Ios.GREEN, "부스와 연결됨");
 
-    /** 흰 바탕 큰 글씨 버튼 (iOS 회색 바탕 위 흰 버튼) */
-    private View bigTextButton(int glyph, String label, int color, Runnable onClick) {
-        LinearLayout b = new LinearLayout(this);
-        b.setGravity(Gravity.CENTER);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(Ios.CARD);
-        g.setCornerRadius(dp(16));
-        b.setBackground(g);
-        b.addView(new GlyphView(this, glyph, color), new LinearLayout.LayoutParams(dp(20), dp(20)));
-        TextView t = text(label, 17, color, Ui.semibold);
-        t.setPadding(dp(7), 0, 0, 0);
-        b.addView(t);
-        Ui.pressable(b, 0.96f, onClick);
-        introViews.add(b);
-        return b;
-    }
+        String step = state == null ? null : state.optString("step");
+        int index = indexOf(step);
+        stepBar.setStep(index);
 
-    private void refreshCards() {
-        heroSummary.setText(FRAMES[frameIndex] + " · " + FILTERS[filterIndex] + " · "
-                + people + "명 · " + TIMERS[timerIndex] + "초");
-        frameCardStrip.set(frameIndex, filterIndex, 4);
-        frameCardValue.setText(FRAMES[frameIndex]);
-        filterCardSwatch.set(FILTER_COLORS[filterIndex]);
-        filterCardValue.setText(FILTERS[filterIndex]);
-    }
-
-    // ---------------- 애니메이션 도우미 ----------------
-
-    private void playIntro() {
-        long d = 60;
-        for (View v : introViews) {
-            v.setAlpha(0f);
-            v.setTranslationY(dp(28));
-            main.postDelayed(() -> {
-                new Spring(0f, 180f, 0.85f, p -> v.setAlpha(Ui.clamp(p, 0, 1))).animateTo(1f);
-                new Spring(1f, 220f, 0.78f, y -> v.setTranslationY(y * dp(28))).animateTo(0f);
-            }, d);
-            d += 45;
+        String key;
+        if (state == null) key = hostError != null ? "nohost" : "offline";
+        else if ("edit".equals(step)) key = "edit" + styleIds(state);
+        else key = step;
+        if (!key.equals(pageKey)) {
+            int dir = index >= pageIndex ? 1 : -1;
+            pageKey = key;
+            pageIndex = index;
+            View page;
+            if (state == null) page = offlinePage(hostError != null);
+            else if ("capture".equals(step)) page = capturePage();
+            else if ("edit".equals(step)) page = editPage(state);
+            else if ("result".equals(step)) page = resultPage();
+            else page = startPage();
+            swapPage(page, dir);
         }
+        if (updater != null && state != null) updater.update(state);
     }
 
-    /** iOS 숫자 바뀜 효과: 새 숫자가 위/아래에서 굴러 들어온다 */
-    private void roll(TextView tv, String value, int dir) {
-        tv.setText(value);
-        tv.setTranslationY(dir * dp(18));
-        tv.setAlpha(0f);
-        new Spring(1f, 380f, 0.72f, p -> {
-            tv.setTranslationY(p * dir * dp(18));
-            tv.setAlpha(Ui.clamp(1f - p, 0, 1));
+    private void setLink(int color, String label) {
+        linkDot.setBackground(oval(color));
+        linkLabel.setText(label);
+    }
+
+    private static int indexOf(String step) {
+        for (int i = 0; i < STEP_IDS.length; i++) if (STEP_IDS[i].equals(step)) return i;
+        return -1;
+    }
+
+    private static String styleIds(JSONObject state) {
+        JSONArray a = state.optJSONArray("styles");
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; a != null && i < a.length(); i++) b.append('|').append(a.optJSONObject(i).optString("id"));
+        return b.toString();
+    }
+
+    private static String str(JSONObject o, String k) {
+        return o.isNull(k) ? null : o.optString(k);
+    }
+
+    /** 새 단계 화면이 옆에서 미끄러져 들어오고, 이전 화면은 반대쪽으로 빠진다. */
+    private void swapPage(View next, int dir) {
+        while (stage.getChildCount() > 1) stage.removeViewAt(0); // 빠르게 바뀌면 남은 것 정리
+        View old = stage.getChildCount() > 0 ? stage.getChildAt(0) : null;
+        if (old != null) {
+            old.animate().alpha(0f).translationX(-dir * dp(48)).setDuration(170)
+                    .withEndAction(() -> stage.removeView(old)).start();
+        }
+        stage.addView(next, match());
+        float off = dp(48) * dir;
+        next.setAlpha(0f);
+        next.setTranslationX(off);
+        new Spring(1f, 230f, 0.84f, p -> {
+            next.setTranslationX(p * off);
+            next.setAlpha(Ui.clamp(1f - p, 0, 1));
         }).animateTo(0f);
     }
 
-    /** 끝에 닿으면 iOS 암호 틀림처럼 좌우 도리도리 */
-    private void shake(View v) {
-        Spring s = new Spring(0f, 600f, 0.18f, x -> v.setTranslationX(x * dp(1)));
-        s.kick(-260f);
+    private void send(String command, String arg) {
+        root.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        new Thread(() -> {
+            try {
+                host.remoteSend(command, arg);
+            } catch (Host.HostError e) {
+                main.post(() -> showError(e.getMessage() == null || e.getMessage().isEmpty()
+                        ? "명령을 보내지 못했어요" : e.getMessage()));
+            }
+        }).start();
+    }
+
+    private final Runnable hideError = () -> errorLabel.setVisibility(View.GONE);
+
+    private void showError(String message) {
+        errorLabel.setText(message);
+        errorLabel.setVisibility(View.VISIBLE);
+        main.removeCallbacks(hideError);
+        main.postDelayed(hideError, 4000);
+    }
+
+    // =====================================================================
+    // 단계 화면들
+    // =====================================================================
+
+    private View offlinePage(boolean noHost) {
+        updater = null;
+        LinearLayout page = page();
+        LinearLayout c = card();
+        c.setGravity(Gravity.CENTER);
+        FrameLayout icon = new FrameLayout(this);
+        icon.setBackground(oval(Ios.FILL));
+        icon.setPadding(dp(22), dp(22), dp(22), dp(22));
+        icon.addView(new GlyphView(this, noHost ? Ui.G_WIFI : Ui.G_CAMERA, Ios.GRAY), match());
+        c.addView(icon, new LinearLayout.LayoutParams(dp(96), dp(96)));
+        TextView t = pageTitle(noHost ? "노트북에 연결하는 중" : "노트북 부스를 켜 주세요");
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, dp(24), 0, 0);
+        c.addView(t);
+        TextView s = pageSub(noHost
+                ? "PC 출력 프로그램이 켜져 있고 이 기기와 adb로 이어져 있어야 해요."
+                : "노트북 브라우저에서 부스 화면이 열려 있어야 리모컨이 동작해요.");
+        s.setGravity(Gravity.CENTER);
+        c.addView(s);
+        page.addView(c, weight());
+        return page;
+    }
+
+    private View startPage() {
+        LinearLayout page = page();
+
+        FrameLayout hero = new FrameLayout(this);
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFFFF375F, 0xFFFF6B3D, 0xFFFF9F0A});
+        g.setCornerRadius(dp(22));
+        hero.setBackground(g);
+        hero.setPadding(dp(24), dp(22), dp(24), dp(24));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(new GlyphView(this, Ui.G_CAMERA, 0xE6FFFFFF), new LinearLayout.LayoutParams(dp(18), dp(18)));
+        TextView ht = text("노트북 카메라로 찍어요", 15, 0xE6FFFFFF, Ui.semibold);
+        ht.setPadding(dp(6), 0, 0, 0);
+        head.addView(ht);
+        hero.addView(head, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
+
+        hero.addView(new ShutterView(this), new FrameLayout.LayoutParams(dp(128), dp(128), Gravity.CENTER));
+
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        TextView big = text("네 컷 촬영 시작", 30, Color.WHITE, Ui.bold);
+        big.setLetterSpacing(-0.01f);
+        bottom.addView(big);
+        TextView sub = text("", 16, 0xD9FFFFFF, Ui.medium);
+        sub.setPadding(0, dp(6), 0, 0);
+        bottom.addView(sub);
+        hero.addView(bottom, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START));
+        pressable(hero, () -> send("start", null));
+        page.addView(hero, weight());
+
+        TextView demo = button("한 장만 찍기", Ios.BLUE, Ios.CARD, () -> send("demo", null));
+        page.addView(demo, buttonLp(dp(14)));
+
+        updater = s -> {
+            boolean ready = s.optBoolean("cameraReady");
+            sub.setText(ready ? "카메라를 보고 눌러 주세요" : "노트북 카메라를 켜는 중이에요…");
+            enable(hero, ready);
+            enable(demo, ready);
+        };
+        return page;
+    }
+
+    private View capturePage() {
+        LinearLayout page = page();
+        LinearLayout c = card();
+        c.setGravity(Gravity.CENTER);
+        TextView cutText = text("", 17, Ios.LABEL2, Ui.semibold);
+        cutText.setGravity(Gravity.CENTER);
+        c.addView(cutText);
+        CutDots dots = new CutDots(this);
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(160), dp(14));
+        dl.topMargin = dp(12);
+        c.addView(dots, dl);
+        TextView count = text("", 150, Ios.LABEL, Ui.bold);
+        count.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        cl.topMargin = dp(18);
+        c.addView(count, cl);
+        TextView hint = pageSub("노트북 카메라를 봐 주세요");
+        hint.setGravity(Gravity.CENTER);
+        c.addView(hint);
+        page.addView(c, weight());
+
+        page.addView(button("촬영 그만두기", Ios.RED, Ios.CARD, () -> send("home", null)), buttonLp(dp(14)));
+
+        updater = s -> {
+            int cut = s.optInt("cut"), cuts = Math.max(1, s.optInt("cuts", 4));
+            cutText.setText(cut + " / " + cuts + " 컷");
+            dots.set(cut, cuts);
+            String v = s.isNull("countdown") ? "찰칵" : String.valueOf(s.optInt("countdown"));
+            if (!v.equals(count.getText().toString())) {
+                count.setText(v);
+                count.setTextSize(TypedValue.COMPLEX_UNIT_SP, v.length() > 2 ? 72 : 150);
+                pop(count, 1.35f);
+            }
+        };
+        return page;
+    }
+
+    private View editPage(JSONObject first) {
+        LinearLayout page = page();
+        LinearLayout c = card();
+        c.addView(pageTitle("잘 나왔어요!"));
+        TextView sub = pageSub("");
+        c.addView(sub);
+
+        JSONArray styles = first.optJSONArray("styles");
+        final int n = styles == null ? 0 : styles.length();
+        final String[] ids = new String[n + 1];
+        final GlyphView[] checks = new GlyphView[n + 1];
+        final LinearLayout[] rows = new LinearLayout[n + 1];
+        if (n > 0) {
+            TextView h = sectionHeader("그림체");
+            h.setPadding(dp(4), dp(22), dp(4), dp(8));
+            c.addView(h);
+            LinearLayout list = group();
+            list.setBackground(fill(Ios.GROUPED_BG, 12));
+            for (int i = 0; i <= n; i++) {
+                ids[i] = i == 0 ? "photo" : styles.optJSONObject(i - 1).optString("id");
+                String name = i == 0 ? "사진 그대로" : styles.optJSONObject(i - 1).optString("name");
+                checks[i] = new GlyphView(this, Ui.G_CHECK, Ios.BLUE);
+                checks[i].setLayoutParams(new LinearLayout.LayoutParams(dp(26), dp(26)));
+                rows[i] = listRow(null, name, checks[i]);
+                final String id = ids[i];
+                final LinearLayout row = rows[i];
+                rowPressable(row, () -> { if (row.isEnabled()) send("style", id); });
+                if (i > 0) list.addView(separator(dp(16)));
+                list.addView(row);
+            }
+            c.addView(list);
+        }
+        page.addView(c, weight());
+
+        TextView print = button("출력하기", Color.WHITE, Ios.BLUE, () -> send("print", null));
+        page.addView(print, buttonLp(dp(14)));
+        LinearLayout pair = new LinearLayout(this);
+        pair.addView(button("다시 찍기", Ios.BLUE, Ios.CARD, () -> send("retake", null)),
+                new LinearLayout.LayoutParams(0, dp(60), 1f));
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(0, dp(60), 1f);
+        hl.leftMargin = dp(12);
+        pair.addView(button("처음으로", Ios.RED, Ios.CARD, () -> send("home", null)), hl);
+        page.addView(pair, buttonLp(dp(12)));
+
+        updater = s -> {
+            boolean ready = s.optBoolean("printReady");
+            boolean working = s.optBoolean("artWorking");
+            String msg = str(s, "message");
+            sub.setText(msg != null ? msg : working ? "그림으로 바꾸는 중이에요…"
+                    : ready ? "노트북 화면에서 미리보기를 확인하세요." : "미리보기를 만드는 중이에요…");
+            String art = str(s, "artStyle");
+            for (int i = 0; i < rows.length; i++) {
+                if (rows[i] == null) continue;
+                checks[i].setVisibility(ids[i].equals(art == null ? "photo" : art) ? View.VISIBLE : View.INVISIBLE);
+                rows[i].setEnabled(!working);
+                rows[i].setAlpha(working ? 0.4f : 1f);
+            }
+            enable(print, ready);
+        };
+        return page;
+    }
+
+    private View resultPage() {
+        LinearLayout page = page();
+        LinearLayout c = card();
+        c.setGravity(Gravity.CENTER);
+        TextView badge = text("", 44, Color.WHITE, Ui.bold);
+        badge.setGravity(Gravity.CENTER);
+        c.addView(badge, new LinearLayout.LayoutParams(dp(108), dp(108)));
+        TextView title = pageTitle("");
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, dp(24), 0, 0);
+        c.addView(title);
+        TextView sub = pageSub("");
+        sub.setGravity(Gravity.CENTER);
+        c.addView(sub);
+        page.addView(c, weight());
+
+        TextView home = button("처음으로", Color.WHITE, Ios.BLUE, () -> send("home", null));
+        page.addView(home, buttonLp(dp(14)));
+        TextView again = button("", Ios.BLUE, Ios.CARD, () -> send("print", null));
+        page.addView(again, buttonLp(dp(12)));
+
+        final String[] shown = {null};
+        updater = s -> {
+            String result = str(s, "result");
+            boolean printing = s.optBoolean("printing");
+            boolean done = "submitted".equals(result) || "rendered".equals(result);
+            boolean failed = result != null && (result.contains("fail") || result.contains("unknown"));
+            String face = done ? "✓" : failed ? "!" : "…";
+            badge.setText(face);
+            badge.setTextColor(done || failed ? Color.WHITE : Ios.GRAY);
+            badge.setBackground(oval(done ? Ios.GREEN : failed ? Ios.RED : Ios.FILL));
+            if (!face.equals(shown[0])) {
+                shown[0] = face;
+                pop(badge, 0.6f);
+            }
+            title.setText(resultText(result));
+            String msg = str(s, "message");
+            sub.setText(msg == null ? "" : msg);
+            sub.setVisibility(msg == null ? View.GONE : View.VISIBLE);
+            enable(home, !printing);
+            again.setText(failed ? "다시 출력" : "한 장 더");
+            again.setVisibility(done || failed ? View.VISIBLE : View.INVISIBLE);
+            enable(again, !printing);
+        };
+        return page;
+    }
+
+    static String resultText(String result) {
+        if (result == null) return "출력하는 중이에요";
+        switch (result) {
+            case "accepted": return "접수했어요";
+            case "rendering": return "만드는 중이에요";
+            case "submitted": return "프린터로 보냈어요";
+            case "rendered": return "다 됐어요";
+            case "virtual_failed": return "출력하지 못했어요";
+            case "failed_before_submit": return "프린터에 보내지 못했어요";
+            case "outcome_unknown": return "출력 결과를 확인할 수 없어요.\n종이를 확인해 주세요";
+            default: return "출력하는 중이에요";
+        }
+    }
+
+    // ---------------- 단계 화면 부품 ----------------
+
+    private LinearLayout page() {
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        p.setClipChildren(false);
+        return p;
+    }
+
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(fill(Ios.CARD, 22));
+        c.setPadding(dp(24), dp(24), dp(24), dp(24));
+        return c;
+    }
+
+    private LinearLayout.LayoutParams weight() {
+        return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+    }
+
+    private LinearLayout.LayoutParams buttonLp(int top) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
+        lp.topMargin = top;
+        return lp;
+    }
+
+    private TextView pageTitle(String s) {
+        TextView t = text(s, 28, Ios.LABEL, Ui.bold);
+        t.setLetterSpacing(-0.01f);
+        t.setLineSpacing(dp(4), 1f);
+        return t;
+    }
+
+    private TextView pageSub(String s) {
+        TextView t = text(s, 17, Ios.LABEL2, Ui.regular);
+        t.setPadding(0, dp(10), 0, 0);
+        t.setLineSpacing(dp(4), 1f);
+        return t;
+    }
+
+    private GradientDrawable fill(int color, int radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radiusDp));
+        return g;
+    }
+
+    private static GradientDrawable oval(int color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(color);
+        return g;
+    }
+
+    /** iOS 큰 버튼: 둥근 사각형, 누르면 스프링 */
+    private TextView button(String label, int textColor, int bg, Runnable onClick) {
+        TextView b = text(label, 18, textColor, Ui.semibold);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(fill(bg, 16));
+        pressable(b, onClick);
+        return b;
+    }
+
+    private void pressable(View v, Runnable onClick) {
+        v.setTag(onClick);
+        Ui.pressable(v, 0.97f, onClick);
+    }
+
+    /** 꺼진 버튼은 흐려지고 눌리지 않는다(누름 애니메이션도 없다). */
+    private void enable(View v, boolean on) {
+        if (v.isEnabled() == on) return;
+        v.setEnabled(on);
+        v.setAlpha(on ? 1f : 0.4f);
+        if (on) Ui.pressable(v, 0.97f, (Runnable) v.getTag());
+        else v.setOnTouchListener((view, e) -> true);
     }
 
     private void pop(View v, float from) {
@@ -466,7 +632,6 @@ public class MainActivity extends Activity {
         sheet = s;
         s.setOnDismissedHook(() -> {
             if (sheet == s) sheet = null;
-            refreshCards();
         });
         root.addView(s, match());
         s.post(s::show);
@@ -520,10 +685,7 @@ public class MainActivity extends Activity {
     private LinearLayout group() {
         LinearLayout g = new LinearLayout(this);
         g.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Ios.CARD);
-        bg.setCornerRadius(dp(12));
-        g.setBackground(bg);
+        g.setBackground(fill(Ios.CARD, 12));
         g.setClipToOutline(true);
         return g;
     }
@@ -556,8 +718,7 @@ public class MainActivity extends Activity {
     }
 
     private View chevron() {
-        TextView c = text("›", 24, Ios.LABEL3, Ui.medium);
-        return c;
+        return text("›", 24, Ios.LABEL3, Ui.medium);
     }
 
     /** 누르면 회색으로 살짝 칠해지는 iOS 목록 줄 */
@@ -568,7 +729,6 @@ public class MainActivity extends Activity {
                     v.setBackgroundColor(0xFFE5E5EA);
                     return true;
                 case android.view.MotionEvent.ACTION_UP:
-                    v.animate().setDuration(250).withEndAction(() -> v.setBackgroundColor(Color.TRANSPARENT)).start();
                     v.setBackgroundColor(Color.TRANSPARENT);
                     if (e.getX() >= 0 && e.getX() <= v.getWidth() && e.getY() >= 0 && e.getY() <= v.getHeight()) {
                         onClick.run();
@@ -583,527 +743,14 @@ public class MainActivity extends Activity {
         });
     }
 
-    private TextView filledButton(String label, int color, Runnable onClick) {
-        TextView b = text(label, 17, Color.WHITE, Ui.semibold);
-        b.setGravity(Gravity.CENTER);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(dp(14));
-        b.setBackground(g);
-        Ui.pressable(b, 0.97f, onClick);
-        return b;
-    }
-
     /** iOS 설정 앱처럼 색 네모 안의 흰 심볼 */
     private View settingsIcon(int glyph, int color) {
         FrameLayout f = new FrameLayout(this);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(dp(7));
-        f.setBackground(g);
+        f.setBackground(fill(color, 7));
         f.addView(new GlyphView(this, glyph, Color.WHITE), match());
         f.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(30)));
         f.setPadding(dp(3), dp(3), dp(3), dp(3));
         return f;
-    }
-
-    // ---------------- 프레임·필터 고르기 시트 ----------------
-
-    private void openFrames() {
-        openChoiceSheet("프레임", true);
-    }
-
-    private void openFilters() {
-        openChoiceSheet("필터", false);
-    }
-
-    private void openChoiceSheet(String title, boolean isFrame) {
-        if (sheet != null) return;
-        LinearLayout body = sheetBody();
-
-        // 큰 미리보기
-        FrameLayout preview = new FrameLayout(this);
-        GradientDrawable pg = new GradientDrawable();
-        pg.setColor(Ios.CARD);
-        pg.setCornerRadius(dp(12));
-        preview.setBackground(pg);
-        StripView big = new StripView(this);
-        big.setShadowed(true);
-        big.set(frameIndex, filterIndex, 4);
-        preview.addView(big, new FrameLayout.LayoutParams(dp(104), dp(232), Gravity.CENTER));
-        body.addView(preview, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(272)));
-
-        body.addView(sectionHeader(isFrame ? "프레임 선택" : "색감 선택"));
-        LinearLayout g = group();
-        String[] names = isFrame ? FRAMES : FILTERS;
-        final List<GlyphView> checks = new ArrayList<>();
-        for (int i = 0; i < names.length; i++) {
-            View lead;
-            if (isFrame) {
-                StripView s = new StripView(this);
-                s.set(i, filterIndex, 4);
-                s.setOutlined(true);
-                s.setLayoutParams(new LinearLayout.LayoutParams(dp(22), dp(36)));
-                lead = s;
-            } else {
-                SwatchCircle s = new SwatchCircle(this);
-                s.set(FILTER_COLORS[i]);
-                s.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(30)));
-                lead = s;
-            }
-            GlyphView check = new GlyphView(this, Ui.G_CHECK, Ios.BLUE);
-            check.setLayoutParams(new LinearLayout.LayoutParams(dp(20), dp(20)));
-            int sel = isFrame ? frameIndex : filterIndex;
-            check.setAlpha(i == sel ? 1f : 0f);
-            checks.add(check);
-            LinearLayout r = listRow(lead, names[i], check);
-            final int idx = i;
-            rowPressable(r, () -> {
-                int cur = isFrame ? frameIndex : filterIndex;
-                if (cur == idx) return;
-                checks.get(cur).animate().alpha(0f).setDuration(120).start();
-                check.setAlpha(1f);
-                pop(check, 0.3f);
-                if (isFrame) frameIndex = idx;
-                else filterIndex = idx;
-                big.set(frameIndex, filterIndex, 4);
-                pop(big, 0.92f);
-                refreshCards();
-            });
-            g.addView(r);
-            if (i < names.length - 1) g.addView(separator(dp(16) + (isFrame ? dp(22) : dp(30)) + dp(14)));
-        }
-        body.addView(g);
-        body.addView(sectionFooter(isFrame
-                ? "고른 프레임은 네 컷 사진 테두리와 출력물에 그대로 들어가요."
-                : "필터는 네 컷 모두에 똑같이 적용돼요."));
-
-        presentSheet(new Sheet(this, false, false, title, "완료", null, body, presenter));
-    }
-
-    // ---------------- 사용 방법 ----------------
-
-    private void openHelp() {
-        if (sheet != null) return;
-        LinearLayout body = sheetBody();
-        TextView big = text("네 단계면 끝나요", 28, Ios.LABEL, Ui.bold);
-        big.setPadding(dp(4), dp(8), 0, dp(4));
-        body.addView(big);
-        body.addView(sectionHeader("순서"));
-        LinearLayout g = group();
-        String[] steps = {"프레임과 필터를 고르세요", "인원과 타이머를 정하세요",
-                "촬영 시작을 누르고 화면을 보세요", "출력된 사진을 가져가세요"};
-        int[] colors = {Ios.PURPLE, Ios.GREEN, Ios.RED, Ios.TEAL};
-        for (int i = 0; i < steps.length; i++) {
-            TextView n = text(String.valueOf(i + 1), 15, Color.WHITE, Ui.bold);
-            n.setGravity(Gravity.CENTER);
-            GradientDrawable c = new GradientDrawable();
-            c.setColor(colors[i]);
-            c.setCornerRadius(dp(7));
-            n.setBackground(c);
-            n.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(30)));
-            g.addView(listRow(n, steps[i], null));
-            if (i < steps.length - 1) g.addView(separator(dp(60)));
-        }
-        body.addView(g);
-        body.addView(sectionFooter("모르는 게 있으면 메인 화면의 [직원 호출]을 눌러 주세요."));
-        presentSheet(new Sheet(this, false, false, "사용 방법", "완료", null, body, presenter));
-    }
-
-    // ---------------- 직원 호출 ----------------
-
-    private void openStaff() {
-        if (sheet != null) return;
-        LinearLayout body = sheetBody();
-        body.setGravity(Gravity.CENTER_HORIZONTAL);
-        body.addView(space(dp(40)));
-        GlyphView bell = new GlyphView(this, Ui.G_BELL, Ios.PINK);
-        body.addView(bell, new LinearLayout.LayoutParams(dp(140), dp(140)));
-        TextView t = text("직원을 불렀어요", 28, Ios.LABEL, Ui.bold);
-        t.setPadding(0, dp(20), 0, dp(8));
-        body.addView(t);
-        TextView d = text("잠시만 기다려 주세요.\n곧 도와드릴게요.", 17, Ios.LABEL2, Ui.regular);
-        d.setGravity(Gravity.CENTER);
-        d.setLineSpacing(dp(4), 1f);
-        body.addView(d);
-        body.addView(space(dp(48)));
-        body.addView(filledButton("확인", Ios.BLUE, this::dismissSheet),
-                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
-
-        Sheet s = new Sheet(this, false, false, "", null, null, body, presenter);
-        presentSheet(s);
-        // 종이 딸랑딸랑
-        bell.setPivotY(dp(24));
-        Spring ring = new Spring(0f, 300f, 0.15f, 0.05f, bell::setRotation);
-        for (int i = 0; i < 3; i++) {
-            main.postDelayed(() -> {
-                if (sheet == s) ring.kick(420f);
-            }, 380 + i * 900L);
-        }
-        // TODO: 실제로는 PC나 직원 폰으로 알림을 보낸다
-    }
-
-    // ---------------- 촬영 (전체 화면) ----------------
-
-    /**
-     * 촬영 → 합성 → 출력 한 흐름. 사진은 이 시트가 살아 있는 동안 메모리에만 있고 저장하지 않는다.
-     * PC에는 최종 흑백 비트맵만 보낸다(같은 POST /api/print-jobs 계약).
-     */
-    private void openShoot() {
-        if (sheet != null) return;
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(20), 0, dp(20), dp(28));
-        body.setMinimumHeight(screenH - dp(64));
-
-        TextView summary = text(FRAMES[frameIndex] + " 프레임 · " + FILTERS[filterIndex] + " · "
-                + people + "명 · " + TIMERS[timerIndex] + "초 타이머", 15, Ios.GRAY, Ui.medium);
-        summary.setGravity(Gravity.CENTER);
-        body.addView(summary, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // 무대: 카메라(4:3) + 찍은 컷 썸네일, 다 찍으면 결과 영수증으로 바뀐다
-        FrameLayout stage = new FrameLayout(this);
-        LinearLayout live = new LinearLayout(this);
-        live.setOrientation(LinearLayout.VERTICAL);
-        live.setGravity(Gravity.CENTER_HORIZONTAL);
-        int camW = screenW - dp(40), camH = camW * 3 / 4;
-        FrameLayout camBox = new FrameLayout(this);
-        camBox.setClipToOutline(true);
-        camBox.setOutlineProvider(new ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(22));
-            }
-        });
-        camBox.setBackgroundColor(0xFF1C1C1E);
-        TextureView tv = new TextureView(this);
-        camBox.addView(tv, match());
-        TextView count = text("", 150, Color.WHITE, Ui.light);
-        count.setGravity(Gravity.CENTER);
-        count.setShadowLayer(dp(12), 0, 0, 0x66000000);
-        camBox.addView(count, match());
-        View flash = new View(this);
-        flash.setBackgroundColor(Color.WHITE);
-        flash.setAlpha(0f);
-        camBox.addView(flash, match());
-        LinearLayout.LayoutParams cbl = new LinearLayout.LayoutParams(camW, camH);
-        cbl.topMargin = dp(20);
-        live.addView(camBox, cbl);
-
-        LinearLayout thumbs = new LinearLayout(this);
-        thumbs.setGravity(Gravity.CENTER);
-        final ImageView[] slots = new ImageView[4];
-        int tw = (camW - dp(12) * 3) / 4;
-        for (int i = 0; i < 4; i++) {
-            ImageView iv = new ImageView(this);
-            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            GradientDrawable sg = new GradientDrawable();
-            sg.setColor(0xFF1C1C1E);
-            sg.setCornerRadius(dp(10));
-            iv.setBackground(sg);
-            iv.setClipToOutline(true);
-            LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(tw, tw * 3 / 4);
-            if (i > 0) l.leftMargin = dp(12);
-            thumbs.addView(iv, l);
-            slots[i] = iv;
-        }
-        LinearLayout.LayoutParams thl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        thl.topMargin = dp(16);
-        live.addView(thumbs, thl);
-        stage.addView(live, match());
-
-        ImageView result = new ImageView(this);
-        result.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        result.setAdjustViewBounds(true);
-        result.setElevation(dp(16));
-        result.setVisibility(View.GONE);
-        FrameLayout.LayoutParams rl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL);
-        rl.topMargin = dp(12);
-        rl.bottomMargin = dp(12);
-        stage.addView(result, rl);
-        body.addView(stage, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        TextView hint = text("준비되면 아래 버튼을 눌러 주세요", 17, 0xB3FFFFFF, Ui.medium);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, 0, 0, dp(16));
-        body.addView(hint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        final Sheet[] me = new Sheet[1];
-        final Bitmap[] shots = new Bitmap[4];
-        final Strip.Result[] composed = new Strip.Result[1];
-        final JSONObject[] profile = new JSONObject[1];
-        final int[] step = {0}; // 0 촬영 전, 1 촬영 중, 2 만드는 중, 3 완성, 4 출력 중, 5 끝
-        final TextView[] btn = new TextView[1];
-        final Cam cam = new Cam(this, tv, msg -> {
-            hint.setText(msg);
-            hint.setTextColor(Ios.RED);
-        });
-
-        // 시트를 여는 동안 PC 연결·프린터 폭을 미리 확인한다
-        new Thread(() -> {
-            try {
-                JSONObject p = host.profile().getJSONObject("profile");
-                main.post(() -> profile[0] = p);
-            } catch (Exception e) {
-                main.post(() -> {
-                    if (sheet == me[0] && step[0] == 0) hint.setText("PC 출력 프로그램에 아직 연결되지 않았어요");
-                });
-            }
-        }).start();
-
-        TextView again = text("다시 찍기", 17, 0xFF0A84FF, Ui.medium);
-        again.setGravity(Gravity.CENTER);
-        again.setVisibility(View.INVISIBLE); // 자리는 늘 잡아 두어 결과 화면이 밀리지 않게
-
-        Runnable reset = () -> {
-            step[0] = 0;
-            for (int i = 0; i < 4; i++) {
-                shots[i] = null;
-                slots[i].setImageDrawable(null);
-            }
-            composed[0] = null;
-            result.setVisibility(View.GONE);
-            live.setVisibility(View.VISIBLE);
-            live.setAlpha(1f);
-            again.setVisibility(View.INVISIBLE);
-            hint.setTextColor(0xB3FFFFFF);
-            hint.setText("준비되면 아래 버튼을 눌러 주세요");
-            setButton(btn[0], "촬영 시작", Ios.RED, 1f);
-        };
-
-        btn[0] = filledButton("촬영 시작", Ios.RED, () -> {
-            if (step[0] == 0) {
-                step[0] = 1;
-                setButton(btn[0], "촬영 중…", Ios.RED, 0.35f);
-                hint.setTextColor(0xB3FFFFFF);
-                hint.setText("화면을 보세요!");
-                shootSequence(me[0], 0, count, flash, cam, shots, slots, () -> {
-                    step[0] = 2;
-                    hint.setText("사진을 만드는 중…");
-                    setButton(btn[0], "만드는 중…", Ios.RED, 0.35f);
-                    int width = profile[0] == null ? 576
-                            : profile[0].optJSONObject("paper").optInt("contentWidthDots", 576);
-                    int[] tone = FILTER_TONE[filterIndex];
-                    boolean receipt = frameIndex == 1;
-                    String date = new SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(new Date());
-                    new Thread(() -> {
-                        Strip.Result r = Strip.compose(shots, width, receipt, tone[0], tone[1], "", date, Ui.bold);
-                        Bitmap paper = r.paperPreview();
-                        main.post(() -> {
-                            if (sheet != me[0]) return;
-                            composed[0] = r;
-                            step[0] = 3;
-                            showResult(live, result, paper);
-                            hint.setText("완성! 마음에 드나요?");
-                            setButton(btn[0], "출력하기", Ios.BLUE, 1f);
-                            pop(btn[0], 0.9f);
-                            again.setVisibility(View.VISIBLE);
-                        });
-                    }).start();
-                });
-            } else if (step[0] == 3) {
-                step[0] = 4;
-                again.setVisibility(View.INVISIBLE);
-                setButton(btn[0], "출력 중…", Ios.BLUE, 0.35f);
-                hint.setTextColor(0xB3FFFFFF);
-                hint.setText("프린터로 보내는 중…");
-                printStrip(composed[0], (ok, retry, message) -> {
-                    if (sheet != me[0]) return;
-                    if (ok) {
-                        step[0] = 5;
-                        hint.setText(message);
-                        setButton(btn[0], "완료! 프린터에서 가져가세요", Ios.GREEN, 1f);
-                        pop(btn[0], 1.08f);
-                        main.postDelayed(() -> {
-                            if (sheet == me[0]) dismissSheet();
-                        }, 2500);
-                    } else {
-                        // 실패해도 자동으로 다시 보내지 않는다. 다시 시도는 사람이 누를 때만.
-                        step[0] = 3;
-                        hint.setTextColor(0xFFFF6961);
-                        hint.setText(message);
-                        setButton(btn[0], retry ? "다시 시도" : "그래도 다시 출력", Ios.BLUE, 1f);
-                        shake(hint);
-                        again.setVisibility(View.VISIBLE);
-                    }
-                });
-            }
-        });
-        body.addView(btn[0], new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
-        Ui.pressable(again, 0.95f, () -> {
-            if (step[0] == 3) reset.run();
-        });
-        body.addView(again, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
-
-        me[0] = new Sheet(this, true, true, "촬영", null, "닫기", body, presenter);
-        presentSheet(me[0]);
-    }
-
-    private void setButton(TextView b, String label, int color, float alpha) {
-        b.setText(label);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(dp(14));
-        b.setBackground(g);
-        b.animate().alpha(alpha).setDuration(150).start();
-    }
-
-    /** 결과 영수증이 프린터에서 나오듯 위에서 내려온다. 카메라 화면은 흐려지며 사라진다. */
-    private void showResult(View live, ImageView result, Bitmap paper) {
-        // 무대 높이에 맞춘 실제 비율 크기(영수증은 576dot 폭에 길이가 4배 넘게 길다)
-        View stage = (View) result.getParent();
-        int h = stage.getHeight() - dp(24);
-        int w = Math.min(stage.getWidth(), Math.round(h * (float) paper.getWidth() / paper.getHeight()));
-        ViewGroup.LayoutParams lp = result.getLayoutParams();
-        lp.width = w;
-        lp.height = Math.round(w * (float) paper.getHeight() / paper.getWidth());
-        result.setLayoutParams(lp);
-        result.setImageBitmap(paper);
-        result.setVisibility(View.VISIBLE);
-        live.animate().alpha(0f).setDuration(220).withEndAction(() -> live.setVisibility(View.GONE)).start();
-        result.post(() -> {
-            float rh = result.getHeight();
-            new Spring(1f, 160f, 0.86f, v -> {
-                result.setTranslationY(-v * rh * 0.6f);
-                result.setAlpha(Ui.clamp(1f - v * 1.4f, 0, 1));
-            }).animateTo(0f);
-        });
-    }
-
-    private void shootSequence(Sheet s, int shot, TextView count, View flash, Cam cam, Bitmap[] shots,
-                               ImageView[] slots, Runnable done) {
-        if (sheet != s) return;
-        if (shot >= 4) {
-            count.setText("");
-            cam.stop(); // 카메라를 놓아 합성에 메모리를 쓴다
-            done.run();
-            return;
-        }
-        countdown(s, TIMERS[timerIndex], count, () -> {
-            count.setText("");
-            Bitmap b = cam.grab();
-            if (b == null) {
-                // 미리보기가 아직 없으면 같은 컷을 다시 센다
-                main.postDelayed(() -> shootSequence(s, shot, count, flash, cam, shots, slots, done), 500);
-                return;
-            }
-            shots[shot] = b;
-            new Spring(0.95f, 60f, 1f, v -> flash.setAlpha(Ui.clamp(v, 0, 1))).animateTo(0f);
-            ImageView iv = slots[shot];
-            iv.setImageBitmap(b);
-            iv.setScaleX(0f);
-            iv.setScaleY(0f);
-            new Spring(0f, 320f, 0.55f, v -> {
-                iv.setScaleX(v);
-                iv.setScaleY(v);
-            }).animateTo(1f);
-            main.postDelayed(() -> shootSequence(s, shot + 1, count, flash, cam, shots, slots, done), 900);
-        });
-    }
-
-    private void countdown(Sheet s, int n, TextView count, Runnable done) {
-        if (sheet != s) return;
-        if (n == 0) {
-            done.run();
-            return;
-        }
-        count.setText(String.valueOf(n));
-        count.setAlpha(0f);
-        new Spring(0f, 300f, 1f, a -> count.setAlpha(Ui.clamp(a, 0, 1))).animateTo(1f);
-        pop(count, 1.6f);
-        main.postDelayed(() -> countdown(s, n - 1, count, done), 1000);
-    }
-
-    // ---------------- 출력 (PC 호스트) ----------------
-
-    interface PrintDone {
-        void done(boolean ok, boolean retryable, String message);
-    }
-
-    /**
-     * 같은 비트맵을 한 번 접수하고 끝 상태까지 지켜본다. 누를 때마다 새 clientJobId라서
-     * 한 번 누르면 한 장이다. outcome_unknown은 종이를 확인하라고 알리고 다시 보내지 않는다.
-     */
-    private void printStrip(Strip.Result r, PrintDone cb) {
-        String jobId = UUID.randomUUID().toString();
-        new Thread(() -> {
-            boolean ok = false, retry = true;
-            String msg;
-            try {
-                JSONObject profile = host.profile().getJSONObject("profile");
-                int width = profile.getJSONObject("paper").getInt("contentWidthDots");
-                if (width != r.width) throw new Host.HostError("WIDTH_CHANGED", 0, "");
-                JSONObject job = host.submit(jobId, profile, r);
-                long until = SystemClock.elapsedRealtime() + 60_000;
-                String state = job.getString("state");
-                while (!isTerminal(state) && SystemClock.elapsedRealtime() < until) {
-                    Thread.sleep(600);
-                    job = host.job(jobId);
-                    state = job.getString("state");
-                }
-                switch (state) {
-                    case "submitted":
-                        ok = true;
-                        msg = "출력했어요";
-                        break;
-                    case "rendered":
-                        ok = true;
-                        msg = "가상 출력으로 처리했어요 (PC 화면에서 확인)";
-                        break;
-                    case "outcome_unknown":
-                        retry = false;
-                        msg = "출력 결과를 확인할 수 없어요. 종이가 나왔는지 먼저 확인해 주세요";
-                        break;
-                    case "failed_before_submit":
-                    case "virtual_failed":
-                        msg = failureMessage(job.optJSONObject("failure"));
-                        break;
-                    default:
-                        retry = false;
-                        msg = "출력 상태를 끝까지 확인하지 못했어요. 종이를 확인해 주세요";
-                }
-            } catch (Host.HostError e) {
-                msg = errorMessage(e);
-            } catch (Exception e) {
-                msg = "출력하지 못했어요 (" + e.getMessage() + ")";
-            }
-            final boolean fOk = ok, fRetry = retry;
-            final String fMsg = msg;
-            main.post(() -> cb.done(fOk, fRetry, fMsg));
-        }).start();
-    }
-
-    private static boolean isTerminal(String state) {
-        return !"accepted".equals(state) && !"rendering".equals(state) && !"submitting".equals(state);
-    }
-
-    private static String failureMessage(JSONObject failure) {
-        String code = failure == null ? "" : failure.optString("code");
-        if ("PRINTER_NOT_FOUND".equals(code)) return "프린터를 찾지 못했어요. 전원과 USB 연결을 확인한 뒤 다시 시도해 주세요";
-        String m = failure == null ? "" : failure.optString("message");
-        return m.isEmpty() ? "프린터로 보내지 못했어요. 다시 시도해 주세요" : m;
-    }
-
-    private static String errorMessage(Host.HostError e) {
-        switch (e.code) {
-            case "NETWORK":
-            case "PAIR_FAILED":
-                return "PC 출력 프로그램에 연결하지 못했어요. PC 프로그램과 연결 케이블을 확인해 주세요";
-            case "PRINTER_BUSY":
-                return "다른 출력이 진행 중이에요. 잠시 후 다시 시도해 주세요";
-            case "PROFILE_UNVERIFIED":
-                return "프린터 검수가 아직 안 됐어요. 직원을 불러 주세요";
-            case "WIDTH_CHANGED":
-            case "PROFILE_CHANGED":
-                return "프린터 설정이 바뀌었어요. 다시 찍어 주세요";
-            default:
-                return e.getMessage() == null || e.getMessage().isEmpty()
-                        ? "출력하지 못했어요 (" + e.code + ")" : e.getMessage();
-        }
     }
 
     // =====================================================================
@@ -1125,81 +772,15 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------------- 기기별 보정값 (재부팅해도 유지) ----------------
+    private void openAdmin() {
+        if (sheet != null) return;
+        LinearLayout body = sheetBody();
 
-    private android.content.SharedPreferences prefs() {
-        return getSharedPreferences("device", MODE_PRIVATE);
-    }
-
-    private void loadDeviceSettings() {
-        android.content.SharedPreferences p = prefs();
-        Cam.cameraId = p.getString("cameraId", null);
-        Cam.rotation = p.getInt("rotation", 0);
-        Cam.mirror = p.getBoolean("mirror", true);
-        Strip.bleedStrength = p.getFloat("bleed", 1f);
-    }
-
-    private void saveDeviceSettings() {
-        prefs().edit().putString("cameraId", Cam.cameraId).putInt("rotation", Cam.rotation)
-                .putBoolean("mirror", Cam.mirror).putFloat("bleed", Strip.bleedStrength).apply();
-    }
-
-    /** 관리자 시트의 "카메라·출력" 묶음. 값은 누를 때마다 다음 값으로 돌아간다. */
-    private void addDeviceSection(LinearLayout body) {
-        body.addView(sectionHeader("카메라·출력"));
-        LinearLayout g = group();
-        String[] ids;
-        try {
-            ids = ((android.hardware.camera2.CameraManager) getSystemService(CAMERA_SERVICE)).getCameraIdList();
-        } catch (Exception e) {
-            ids = new String[0];
-        }
-        final String[] camIds = ids;
-        TextView camV = text(Cam.cameraId != null ? Cam.cameraId : (camIds.length > 0 ? camIds[0] : "없음"),
-                17, Ios.GRAY, Ui.regular);
-        LinearLayout r1 = listRow(settingsIcon(Ui.G_CAMERA, Ios.GRAY), "카메라", camV);
-        rowPressable(r1, () -> {
-            if (camIds.length == 0) return;
-            String cur = camV.getText().toString();
-            int i = 0;
-            while (i < camIds.length && !camIds[i].equals(cur)) i++;
-            Cam.cameraId = camIds[(i + 1) % camIds.length];
-            camV.setText(Cam.cameraId);
-            saveDeviceSettings();
-        });
-        g.addView(r1);
-        g.addView(separator(dp(60)));
-        TextView rotV = text(Cam.rotation + "°", 17, Ios.GRAY, Ui.regular);
-        LinearLayout r2 = listRow(settingsIcon(Ui.G_CAMERA, Ios.ORANGE), "카메라 회전", rotV);
-        rowPressable(r2, () -> {
-            Cam.rotation = (Cam.rotation + 90) % 360;
-            rotV.setText(Cam.rotation + "°");
-            saveDeviceSettings();
-        });
-        g.addView(r2);
-        g.addView(separator(dp(60)));
-        TextView mirV = text(Cam.mirror ? "켬" : "끔", 17, Ios.GRAY, Ui.regular);
-        LinearLayout r3 = listRow(settingsIcon(Ui.G_CAMERA, Ios.INDIGO), "좌우 반전", mirV);
-        rowPressable(r3, () -> {
-            Cam.mirror = !Cam.mirror;
-            mirV.setText(Cam.mirror ? "켬" : "끔");
-            saveDeviceSettings();
-        });
-        g.addView(r3);
-        g.addView(separator(dp(60)));
-        TextView bleedV = text(String.format(Locale.US, "%.1f", Strip.bleedStrength), 17, Ios.GRAY, Ui.regular);
-        LinearLayout r4 = listRow(settingsIcon(Ui.G_PRINTER, Ios.GRAY), "번짐 세기", bleedV);
-        rowPressable(r4, () -> {
-            float v = Math.round(Strip.bleedStrength * 10) / 10f + 0.1f;
-            Strip.bleedStrength = v > 1.5f ? 0.5f : v;
-            bleedV.setText(String.format(Locale.US, "%.1f", Strip.bleedStrength));
-            saveDeviceSettings();
-        });
-        g.addView(r4);
-        g.addView(separator(dp(60)));
+        body.addView(sectionHeader("연결"));
+        LinearLayout cg = group();
         TextView pcV = text("확인", 17, Ios.BLUE, Ui.regular);
-        LinearLayout r5 = listRow(settingsIcon(Ui.G_PRINTER, Ios.GREEN), "PC 출력 프로그램", pcV);
-        rowPressable(r5, () -> {
+        LinearLayout pc = listRow(settingsIcon(Ui.G_PRINTER, Ios.GREEN), "PC 출력 프로그램", pcV);
+        rowPressable(pc, () -> {
             pcV.setText("확인 중…");
             new Thread(() -> {
                 String v;
@@ -1214,16 +795,10 @@ public class MainActivity extends Activity {
                 main.post(() -> pcV.setText(fv));
             }).start();
         });
-        g.addView(r5);
-        body.addView(g);
-        body.addView(sectionFooter("번짐 세기는 종이가 미리보기보다 어두우면 올리고, 밝으면 내려요.\n"
-                + "PC와는 adb reverse로 연결해요(apps/toss-front/build.sh install)."));
-    }
+        cg.addView(pc);
+        body.addView(cg);
+        body.addView(sectionFooter("PC와는 adb reverse로 연결해요(apps/toss-front/build.sh install)."));
 
-    private void openAdmin() {
-        if (sheet != null) return;
-        LinearLayout body = sheetBody();
-        addDeviceSection(body);
         body.addView(sectionHeader("기기"));
         LinearLayout g = group();
         Object[][] rows = {
@@ -1232,10 +807,10 @@ public class MainActivity extends Activity {
                 {Ui.G_SUN, Ios.BLUE, "디스플레이", Settings.ACTION_DISPLAY_SETTINGS},
                 {Ui.G_SPEAKER, Ios.PINK, "사운드", Settings.ACTION_SOUND_SETTINGS},
                 {Ui.G_TIMER, Ios.GRAY, "날짜 및 시간", Settings.ACTION_DATE_SETTINGS}};
-        for (int i = 0; i < rows.length; i++) {
-            final String action = (String) rows[i][3];
-            LinearLayout r = listRow(settingsIcon((Integer) rows[i][0], (Integer) rows[i][1]),
-                    (String) rows[i][2], chevron());
+        for (Object[] row : rows) {
+            final String action = (String) row[3];
+            LinearLayout r = listRow(settingsIcon((Integer) row[0], (Integer) row[1]),
+                    (String) row[2], chevron());
             rowPressable(r, () -> openSettings(action));
             g.addView(r);
             g.addView(separator(dp(60)));
@@ -1338,10 +913,10 @@ public class MainActivity extends Activity {
         return (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
     }
 
-    /** 잠금 모드: 알림센터·상단바·최근 앱·다른 앱 실행이 막힌다 */
     /** 관리자 시트에서 잠금을 잠시 푼 상태. 다음 재부팅이나 다시 잠그기 전까지 유지. */
     private static boolean kioskPaused = false;
 
+    /** 잠금 모드: 알림센터·상단바·최근 앱·다른 앱 실행이 막힌다 */
     private void enterKiosk() {
         if (kioskPaused) return;
         if (!dpm().isDeviceOwnerApp(getPackageName())) return; // 아니면 몰입 모드만
@@ -1382,6 +957,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        polling = false;
         stopWaitingForReturn();
         main.removeCallbacksAndMessages(null);
     }
@@ -1424,6 +1000,98 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 노트북 부스와 같은 4단계 막대. 지난 단계는 체크, 지금 단계는 강조, 막대는 스프링으로 차오른다. */
+    final class StepBar extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int step = -1;
+        private float shown = 0f;
+        private final Spring spring = new Spring(0f, 260f, 0.8f, v -> {
+            shown = v;
+            invalidate();
+        });
+
+        StepBar(Context c) {
+            super(c);
+            tp.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void setStep(int s) {
+            if (s == step) return;
+            step = s;
+            spring.animateTo(Math.max(0, s));
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            int n = STEP_IDS.length;
+            float r = dp(16), pad = dp(34), cy = r + dp(4);
+            float gap = (getWidth() - 2 * pad) / (n - 1);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(3));
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(0xFFE0E0E5);
+            c.drawLine(pad, cy, pad + gap * (n - 1), cy, p);
+            if (step >= 0) {
+                p.setColor(ACCENT);
+                c.drawLine(pad, cy, pad + gap * shown, cy, p);
+            }
+            p.setStyle(Paint.Style.FILL);
+            for (int i = 0; i < n; i++) {
+                float cx = pad + gap * i;
+                boolean done = step >= 0 && i < step, now = i == step;
+                if (now) {
+                    p.setColor(0x33FF375F);
+                    c.drawCircle(cx, cy, r + dp(5), p);
+                }
+                p.setColor(done || now ? ACCENT : Ios.CARD);
+                c.drawCircle(cx, cy, r, p);
+                if (done) {
+                    Ui.drawGlyph(c, Ui.G_CHECK, cx, cy, r * 1.4f, Color.WHITE, 255);
+                } else {
+                    tp.setTypeface(Ui.semibold);
+                    tp.setTextSize(dp(15));
+                    tp.setColor(now ? Color.WHITE : Ios.GRAY);
+                    c.drawText(String.valueOf(i + 1), cx, cy - (tp.descent() + tp.ascent()) / 2, tp);
+                }
+                tp.setTypeface(now ? Ui.bold : Ui.medium);
+                tp.setTextSize(dp(14));
+                tp.setColor(now ? Ios.LABEL : done ? Ios.LABEL2 : Ios.LABEL3);
+                c.drawText(STEP_LABELS[i], cx, cy + r + dp(22), tp);
+            }
+        }
+    }
+
+    /** 몇 번째 컷인지 점으로 */
+    final class CutDots extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int cut, cuts = 4;
+
+        CutDots(Context c) {
+            super(c);
+        }
+
+        void set(int cut, int cuts) {
+            if (cut == this.cut && cuts == this.cuts) return;
+            this.cut = cut;
+            this.cuts = cuts;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float r = getHeight() / 2f, gap = dp(10);
+            float total = cuts * 2 * r + (cuts - 1) * gap;
+            float x = (getWidth() - total) / 2f + r;
+            for (int i = 1; i <= cuts; i++) {
+                p.setColor(i < cut ? ACCENT : i == cut ? 0xFFFF9F0A : 0xFFE0E0E5);
+                c.drawCircle(x, r, i == cut ? r : r * 0.8f, p);
+                x += 2 * r + gap;
+            }
+        }
+    }
+
     /** 촬영 카드의 셔터 버튼 (아이폰 카메라 셔터 모양, 천천히 숨 쉬듯) */
     final class ShutterView extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1439,110 +1107,12 @@ public class MainActivity extends Activity {
             float t = (SystemClock.uptimeMillis() - start) / 1000f;
             float breathe = 1f + 0.035f * (float) Math.sin(t * 2.4);
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(dp(4));
+            p.setStrokeWidth(dp(5));
             p.setColor(Color.WHITE);
-            c.drawCircle(cx, cy, w / 2f - dp(3), p);
+            c.drawCircle(cx, cy, w / 2f - dp(4), p);
             p.setStyle(Paint.Style.FILL);
-            c.drawCircle(cx, cy, (w / 2f - dp(9)) * breathe, p);
+            c.drawCircle(cx, cy, (w / 2f - dp(12)) * breathe, p);
             postInvalidateDelayed(33);
-        }
-    }
-
-    /** 네 컷 띠 미리보기. reveal 로 한 컷씩 통 튀어나오게 할 수 있다. */
-    final class StripView extends View {
-        private int frame, filter;
-        private final float[] cellScale = {1, 1, 1, 1};
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private boolean shadowed, outlined;
-
-        StripView(Context c) {
-            super(c);
-        }
-
-        void setShadowed(boolean s) {
-            shadowed = s;
-            if (s) {
-                setLayerType(LAYER_TYPE_SOFTWARE, null);
-                shadow.setColor(Color.WHITE);
-                shadow.setShadowLayer(dp(6), 0, dp(2), 0x33000000);
-            }
-        }
-
-        void setOutlined(boolean o) {
-            outlined = o;
-        }
-
-        void set(int frame, int filter, int shown) {
-            this.frame = frame;
-            this.filter = filter;
-            for (int i = 0; i < 4; i++) cellScale[i] = i < shown ? 1f : 0f;
-            invalidate();
-        }
-
-        void reveal(int shown) {
-            int i = shown - 1;
-            if (i < 0 || i > 3) return;
-            new Spring(0f, 320f, 0.5f, v -> {
-                cellScale[i] = v;
-                invalidate();
-            }).animateTo(1f);
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            float pad = shadowed ? dp(6) : 0;
-            float w = getWidth() - 2 * pad, h = getHeight() - 2 * pad;
-            float r = Math.min(w, h) * 0.1f;
-            RectF outer = new RectF(pad, pad, pad + w, pad + h);
-            if (shadowed) c.drawRoundRect(outer, r, r, shadow);
-            p.setShader(new LinearGradient(0, pad, 0, pad + h, FRAME_COLORS[frame][0], FRAME_COLORS[frame][1],
-                    Shader.TileMode.CLAMP));
-            c.drawRoundRect(outer, r, r, p);
-            p.setShader(null);
-            if (outlined || frame == 0) {
-                Paint o = new Paint(Paint.ANTI_ALIAS_FLAG);
-                o.setStyle(Paint.Style.STROKE);
-                o.setStrokeWidth(Math.max(1, dp(0.5f)));
-                o.setColor(0x33000000);
-                c.drawRoundRect(outer, r, r, o);
-            }
-            float in = w * 0.1f, gap = w * 0.08f;
-            float cellH = (h - 2 * in - 3 * gap - h * 0.06f) / 4f;
-            for (int i = 0; i < 4; i++) {
-                float s = cellScale[i];
-                if (s <= 0.001f) continue;
-                float t = pad + in + i * (cellH + gap);
-                RectF cell = new RectF(pad + in, t, pad + w - in, t + cellH);
-                float cx = cell.centerX(), cy = cell.centerY();
-                float hw = cell.width() / 2 * s, hh = cell.height() / 2 * s;
-                p.setShader(new LinearGradient(cx - hw, cy - hh, cx + hw, cy + hh,
-                        FILTER_COLORS[filter][0], FILTER_COLORS[filter][1], Shader.TileMode.CLAMP));
-                c.drawRoundRect(new RectF(cx - hw, cy - hh, cx + hw, cy + hh), r * 0.4f, r * 0.4f, p);
-                p.setShader(null);
-            }
-        }
-    }
-
-    /** 필터 색 견본 동그라미 */
-    final class SwatchCircle extends View {
-        private int[] colors = {Color.GRAY, Color.DKGRAY};
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        SwatchCircle(Context c) {
-            super(c);
-        }
-
-        void set(int[] colors) {
-            this.colors = colors;
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            float w = getWidth(), h = getHeight();
-            p.setShader(new LinearGradient(0, 0, w, h, colors[0], colors[1], Shader.TileMode.CLAMP));
-            c.drawCircle(w / 2, h / 2, Math.min(w, h) / 2, p);
         }
     }
 }
