@@ -341,7 +341,7 @@ public class MainActivity extends Activity {
         hero.addView(head, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
 
-        hero.addView(new ShutterView(this), new FrameLayout.LayoutParams(dp(128), dp(128), Gravity.CENTER));
+        hero.addView(new ShutterView(this), new FrameLayout.LayoutParams(dp(150), dp(150), Gravity.CENTER));
 
         LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.VERTICAL);
@@ -356,89 +356,147 @@ public class MainActivity extends Activity {
         pressable(hero, () -> send("start", null));
         page.addView(hero, weight());
 
+        // 진행 안내: 누르면 무엇이 일어나는지 세 줄로
+        TextView h = sectionHeader("이렇게 진행돼요");
+        h.setPadding(dp(16), dp(18), dp(16), dp(8));
+        page.addView(h);
+        LinearLayout info = group();
+        info.addView(infoRow(Ui.G_CAMERA, ACCENT, "카운트다운에 맞춰 네 컷 찰칵"));
+        info.addView(separator(dp(62)));
+        LinearLayout artRow = infoRow(Ui.G_SPARKLE, Ios.PURPLE, "");
+        TextView artLabel = (TextView) artRow.getChildAt(2);
+        info.addView(artRow);
+        info.addView(separator(dp(62)));
+        info.addView(infoRow(Ui.G_PRINTER, Ios.GREEN, "영수증으로 바로 출력"));
+        page.addView(info);
+
         TextView demo = button("한 장만 찍기", Ios.BLUE, Ios.CARD, () -> send("demo", null));
         page.addView(demo, buttonLp(dp(14)));
 
         updater = s -> {
             boolean ready = s.optBoolean("cameraReady");
             sub.setText(ready ? "카메라를 보고 눌러 주세요" : "노트북 카메라를 켜는 중이에요…");
+            String art = styleName(s, MASCOT);
+            artLabel.setText(art != null ? art + josa(art) + " 자동 변환" : "흑백 사진 그대로 인쇄");
             enable(hero, ready);
             enable(demo, ready);
         };
         return page;
     }
 
+    private LinearLayout infoRow(int glyph, int color, String label) {
+        LinearLayout r = listRow(settingsIcon(glyph, color), label, null);
+        r.setMinimumHeight(dp(56));
+        return r;
+    }
+
+    /** 촬영이 끝나면 부스가 자동으로 고르는 그림체(BoothFlow DEFAULT_ART_STYLE과 같다) */
+    static final String MASCOT = "mascot";
+
+    private static String styleName(JSONObject s, String id) {
+        JSONArray a = s.optJSONArray("styles");
+        for (int i = 0; a != null && i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o != null && id != null && id.equals(o.optString("id"))) return o.optString("name");
+        }
+        return null;
+    }
+
+    /** 받침이 있으면 '으로', 없거나 ㄹ이면 '로' */
+    static String josa(String word) {
+        char ch = word.isEmpty() ? 'a' : word.charAt(word.length() - 1);
+        if (ch < 0xAC00 || ch > 0xD7A3) return "(으)로";
+        int jong = (ch - 0xAC00) % 28;
+        return jong == 0 || jong == 8 ? "로" : "으로";
+    }
+
     private View capturePage() {
         LinearLayout page = page();
         LinearLayout c = card();
-        c.setGravity(Gravity.CENTER);
-        TextView cutText = text("", 17, Ios.LABEL2, Ui.semibold);
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView cutText = text("", 22, Ios.LABEL, Ui.bold);
         cutText.setGravity(Gravity.CENTER);
         c.addView(cutText);
-        CutDots dots = new CutDots(this);
-        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(160), dp(14));
-        dl.topMargin = dp(12);
-        c.addView(dots, dl);
-        TextView count = text("", 150, Ios.LABEL, Ui.bold);
-        count.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        cl.topMargin = dp(18);
-        c.addView(count, cl);
         TextView hint = pageSub("노트북 카메라를 봐 주세요");
         hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, dp(6), 0, 0);
         c.addView(hint);
+        CountRing ring = new CountRing(this);
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        rl.topMargin = dp(16);
+        rl.bottomMargin = dp(20);
+        c.addView(ring, rl);
+        CutSlots slots = new CutSlots(this);
+        c.addView(slots, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(72)));
         page.addView(c, weight());
 
         page.addView(button("촬영 그만두기", Ios.RED, Ios.CARD, () -> send("home", null)), buttonLp(dp(14)));
 
         updater = s -> {
             int cut = s.optInt("cut"), cuts = Math.max(1, s.optInt("cuts", 4));
-            cutText.setText(cut + " / " + cuts + " 컷");
-            dots.set(cut, cuts);
-            String v = s.isNull("countdown") ? "찰칵" : String.valueOf(s.optInt("countdown"));
-            if (!v.equals(count.getText().toString())) {
-                count.setText(v);
-                count.setTextSize(TypedValue.COMPLEX_UNIT_SP, v.length() > 2 ? 72 : 150);
-                pop(count, 1.35f);
-            }
+            cutText.setText(cuts == 1 ? "한 장 찍어요" : cut + "번째 컷 / " + cuts);
+            slots.set(cut, cuts);
+            ring.set(s.isNull("countdown") ? null : s.optInt("countdown"));
         };
         return page;
     }
 
     private View editPage(JSONObject first) {
         LinearLayout page = page();
-        LinearLayout c = card();
-        c.addView(pageTitle("잘 나왔어요!"));
-        TextView sub = pageSub("");
-        c.addView(sub);
 
+        // 위: 상태 카드. 그림으로 바꾸는 동안은 움직이는 로딩, 끝나면 완료 표시.
+        LinearLayout c = card();
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        ArtLoader loader = new ArtLoader(this);
+        LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        ll.bottomMargin = dp(18);
+        c.addView(loader, ll);
+        TextView title = pageTitle("");
+        title.setGravity(Gravity.CENTER);
+        c.addView(title);
+        TextView sub = pageSub("");
+        sub.setGravity(Gravity.CENTER);
+        c.addView(sub);
+        page.addView(c, weight());
+
+        // 아래: 그림체 타일(두 줄로)
         JSONArray styles = first.optJSONArray("styles");
         final int n = styles == null ? 0 : styles.length();
         final String[] ids = new String[n + 1];
+        final FrameLayout[] tiles = new FrameLayout[n + 1];
         final GlyphView[] checks = new GlyphView[n + 1];
-        final LinearLayout[] rows = new LinearLayout[n + 1];
         if (n > 0) {
             TextView h = sectionHeader("그림체");
-            h.setPadding(dp(4), dp(22), dp(4), dp(8));
-            c.addView(h);
-            LinearLayout list = group();
-            list.setBackground(fill(Ios.GROUPED_BG, 12));
+            h.setPadding(dp(16), dp(18), dp(16), dp(8));
+            page.addView(h);
+            LinearLayout grid = new LinearLayout(this);
+            grid.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout row = null;
             for (int i = 0; i <= n; i++) {
                 ids[i] = i == 0 ? "photo" : styles.optJSONObject(i - 1).optString("id");
                 String name = i == 0 ? "사진 그대로" : styles.optJSONObject(i - 1).optString("name");
-                checks[i] = new GlyphView(this, Ui.G_CHECK, Ios.BLUE);
-                checks[i].setLayoutParams(new LinearLayout.LayoutParams(dp(26), dp(26)));
-                rows[i] = listRow(null, name, checks[i]);
+                checks[i] = new GlyphView(this, Ui.G_CHECK, Color.WHITE);
+                tiles[i] = styleTile(i == 0 ? Ui.G_CAMERA : Ui.G_SPARKLE, name, checks[i]);
                 final String id = ids[i];
-                final LinearLayout row = rows[i];
-                rowPressable(row, () -> { if (row.isEnabled()) send("style", id); });
-                if (i > 0) list.addView(separator(dp(16)));
-                list.addView(row);
+                final FrameLayout tile = tiles[i];
+                Ui.pressable(tile, 0.96f, () -> { if (tile.isEnabled()) send("style", id); });
+                if (i % 2 == 0) {
+                    row = new LinearLayout(this);
+                    LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(76));
+                    if (i > 0) rp.topMargin = dp(12);
+                    grid.addView(row, rp);
+                }
+                LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                if (i % 2 == 1) tp.leftMargin = dp(12);
+                row.addView(tile, tp);
             }
-            c.addView(list);
+            if (n % 2 == 0) { // 홀수 개면 빈칸으로 줄을 맞춘다
+                LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, 1, 1f);
+                tp.leftMargin = dp(12);
+                row.addView(new View(this), tp);
+            }
+            page.addView(grid);
         }
-        page.addView(c, weight());
 
         TextView print = button("출력하기", Color.WHITE, Ios.BLUE, () -> send("print", null));
         page.addView(print, buttonLp(dp(14)));
@@ -450,34 +508,83 @@ public class MainActivity extends Activity {
         pair.addView(button("처음으로", Ios.RED, Ios.CARD, () -> send("home", null)), hl);
         page.addView(pair, buttonLp(dp(12)));
 
+        final long[] workingSince = {0};
         updater = s -> {
             boolean ready = s.optBoolean("printReady");
             boolean working = s.optBoolean("artWorking");
             String msg = str(s, "message");
-            sub.setText(msg != null ? msg : working ? "그림으로 바꾸는 중이에요…"
-                    : ready ? "노트북 화면에서 미리보기를 확인하세요." : "미리보기를 만드는 중이에요…");
             String art = str(s, "artStyle");
-            for (int i = 0; i < rows.length; i++) {
-                if (rows[i] == null) continue;
-                checks[i].setVisibility(ids[i].equals(art == null ? "photo" : art) ? View.VISIBLE : View.INVISIBLE);
-                rows[i].setEnabled(!working);
-                rows[i].setAlpha(working ? 0.4f : 1f);
+            if (working) {
+                if (workingSince[0] == 0) workingSince[0] = SystemClock.elapsedRealtime();
+                long sec = (SystemClock.elapsedRealtime() - workingSince[0]) / 1000;
+                String name = styleName(s, art);
+                title.setText((name != null ? name + josa(name) : "그림으로") + " 바꾸는 중");
+                sub.setText("AI가 네 컷을 그리고 있어요 · " + sec + "초");
+                loader.setMode(ArtLoader.WORKING);
+            } else {
+                workingSince[0] = 0;
+                boolean trouble = !ready && msg != null;
+                title.setText(trouble ? "확인이 필요해요" : ready ? "잘 나왔어요!" : "미리보기를 만드는 중");
+                sub.setText(msg != null ? msg : ready ? "노트북 화면에서 미리보기를 확인하세요." : "잠깐만 기다려 주세요");
+                loader.setMode(trouble ? ArtLoader.TROUBLE : ready ? ArtLoader.DONE : ArtLoader.WORKING);
+            }
+            String chosen = art == null ? "photo" : art;
+            for (int i = 0; i < tiles.length; i++) {
+                if (tiles[i] == null) continue;
+                boolean on = ids[i].equals(chosen);
+                tiles[i].setBackground(tileBg(on));
+                ((View) checks[i].getTag()).setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+                tiles[i].setEnabled(!working);
+                tiles[i].setAlpha(working && !on ? 0.4f : 1f);
             }
             enable(print, ready);
         };
         return page;
     }
 
+    /** 그림체 타일: 왼쪽 심볼 + 이름, 고르면 파란 테두리와 오른쪽 위 체크 */
+    private FrameLayout styleTile(int glyph, String name, GlyphView check) {
+        FrameLayout t = new FrameLayout(this);
+        t.setBackground(tileBg(false));
+        LinearLayout in = new LinearLayout(this);
+        in.setGravity(Gravity.CENTER_VERTICAL);
+        in.setPadding(dp(16), 0, dp(36), 0);
+        in.addView(settingsIcon(glyph, glyph == Ui.G_CAMERA ? Ios.GRAY : Ios.PURPLE));
+        TextView label = text(name, 17, Ios.LABEL, Ui.semibold);
+        label.setPadding(dp(12), 0, 0, 0);
+        label.setMaxLines(2);
+        in.addView(label);
+        t.addView(in, match());
+        FrameLayout badge = new FrameLayout(this);
+        badge.setBackground(oval(Ios.BLUE));
+        badge.setPadding(dp(4), dp(4), dp(4), dp(4));
+        badge.addView(check, match());
+        FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP | Gravity.END);
+        bl.setMargins(0, dp(10), dp(10), 0);
+        t.addView(badge, bl);
+        check.setTag(badge); // 체크 표시 = 배지 전체가 보이고 숨는다
+        badge.setVisibility(View.INVISIBLE);
+        return t;
+    }
+
+    private GradientDrawable tileBg(boolean on) {
+        GradientDrawable g = fill(on ? 0xFFEAF2FF : Ios.CARD, 16);
+        if (on) g.setStroke(dp(2.5f), Ios.BLUE);
+        return g;
+    }
+
     private View resultPage() {
         LinearLayout page = page();
         LinearLayout c = card();
-        c.setGravity(Gravity.CENTER);
-        TextView badge = text("", 44, Color.WHITE, Ui.bold);
-        badge.setGravity(Gravity.CENTER);
-        c.addView(badge, new LinearLayout.LayoutParams(dp(108), dp(108)));
-        TextView title = pageTitle("");
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        ArtLoader badge = new ArtLoader(this);
+        badge.receipt = true;
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        bl.bottomMargin = dp(18);
+        c.addView(badge, bl);
+        TextView title = text("", 32, Ios.LABEL, Ui.bold);
         title.setGravity(Gravity.CENTER);
-        title.setPadding(0, dp(24), 0, 0);
+        title.setLineSpacing(dp(4), 1f);
         c.addView(title);
         TextView sub = pageSub("");
         sub.setGravity(Gravity.CENTER);
@@ -489,20 +596,12 @@ public class MainActivity extends Activity {
         TextView again = button("", Ios.BLUE, Ios.CARD, () -> send("print", null));
         page.addView(again, buttonLp(dp(12)));
 
-        final String[] shown = {null};
         updater = s -> {
             String result = str(s, "result");
             boolean printing = s.optBoolean("printing");
             boolean done = "submitted".equals(result) || "rendered".equals(result);
             boolean failed = result != null && (result.contains("fail") || result.contains("unknown"));
-            String face = done ? "✓" : failed ? "!" : "…";
-            badge.setText(face);
-            badge.setTextColor(done || failed ? Color.WHITE : Ios.GRAY);
-            badge.setBackground(oval(done ? Ios.GREEN : failed ? Ios.RED : Ios.FILL));
-            if (!face.equals(shown[0])) {
-                shown[0] = face;
-                pop(badge, 0.6f);
-            }
+            badge.setMode(done ? ArtLoader.DONE : failed ? ArtLoader.TROUBLE : ArtLoader.WORKING);
             title.setText(resultText(result));
             String msg = str(s, "message");
             sub.setText(msg == null ? "" : msg);
@@ -1063,32 +1162,219 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 몇 번째 컷인지 점으로 */
-    final class CutDots extends View {
+    /** 카운트다운 숫자 + 1초 동안 줄어드는 고리. 숫자가 바뀔 때 통 튀고, 찰칵이면 번쩍인다. */
+    final class CountRing extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private int cut, cuts = 4;
+        private final android.graphics.RectF arc = new android.graphics.RectF();
+        private Integer value = -1;
+        private long changedAt = SystemClock.uptimeMillis();
 
-        CutDots(Context c) {
+        CountRing(Context c) {
             super(c);
+            p.setTextAlign(Paint.Align.CENTER);
         }
 
-        void set(int cut, int cuts) {
-            if (cut == this.cut && cuts == this.cuts) return;
-            this.cut = cut;
-            this.cuts = cuts;
-            invalidate();
+        void set(Integer v) {
+            if (v == null ? value == null : v.equals(value)) return;
+            value = v;
+            changedAt = SystemClock.uptimeMillis();
         }
 
         @Override
         protected void onDraw(Canvas c) {
-            float r = getHeight() / 2f, gap = dp(10);
-            float total = cuts * 2 * r + (cuts - 1) * gap;
-            float x = (getWidth() - total) / 2f + r;
-            for (int i = 1; i <= cuts; i++) {
-                p.setColor(i < cut ? ACCENT : i == cut ? 0xFFFF9F0A : 0xFFE0E0E5);
-                c.drawCircle(x, r, i == cut ? r : r * 0.8f, p);
-                x += 2 * r + gap;
+            float t = (SystemClock.uptimeMillis() - changedAt) / 1000f;
+            float stroke = dp(16), cx = getWidth() / 2f, cy = getHeight() / 2f;
+            float r = Math.min(getWidth(), getHeight()) / 2f - stroke;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(stroke);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(0xFFF0F0F3);
+            c.drawCircle(cx, cy, r, p);
+            float bump = 1f + 0.22f * Math.max(0f, 1f - t / 0.25f);
+            p.setStyle(Paint.Style.FILL);
+            p.setTypeface(Ui.bold);
+            if (value == null) {
+                p.setColor(ACCENT);
+                p.setAlpha((int) (90 * Math.max(0f, 1f - t / 0.6f)));
+                c.drawCircle(cx, cy, r, p);
+                p.setAlpha(255);
+                p.setTextSize(r * 0.42f * bump);
+                c.drawText("찰칵", cx, cy - (p.descent() + p.ascent()) / 2, p);
+            } else if (value >= 0) {
+                p.setStyle(Paint.Style.STROKE);
+                p.setColor(ACCENT);
+                arc.set(cx - r, cy - r, cx + r, cy + r);
+                c.drawArc(arc, -90, 360f * Math.max(0f, 1f - t), false, p);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(Ios.LABEL);
+                p.setTextSize(r * 1.05f * bump);
+                c.drawText(String.valueOf(value), cx, cy - (p.descent() + p.ascent()) / 2, p);
             }
+            postInvalidateOnAnimation();
+        }
+    }
+
+    /** 네 컷 칸: 찍은 칸은 체크, 지금 칸은 숨 쉬는 테두리, 남은 칸은 번호 */
+    final class CutSlots extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF box = new android.graphics.RectF();
+        private int cut, cuts = 4;
+
+        CutSlots(Context c) {
+            super(c);
+            p.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void set(int cut, int cuts) {
+            this.cut = cut;
+            this.cuts = cuts;
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float gap = dp(10), w = (getWidth() - gap * (cuts - 1)) / cuts, h = getHeight();
+            float pulse = 0.5f + 0.5f * (float) Math.sin(SystemClock.uptimeMillis() / 260.0);
+            for (int i = 1; i <= cuts; i++) {
+                float x = (i - 1) * (w + gap);
+                box.set(x, 0, x + w, h);
+                float rr = dp(14);
+                p.setStyle(Paint.Style.FILL);
+                if (i < cut) {
+                    p.setColor(ACCENT);
+                    c.drawRoundRect(box, rr, rr, p);
+                    Ui.drawGlyph(c, Ui.G_CHECK, x + w / 2, h / 2, h * 0.55f, Color.WHITE, 255);
+                    continue;
+                }
+                p.setColor(i == cut ? Ui.lerpColor(0xFFFFF0F3, 0xFFFFD9E1, pulse) : Ios.FILL);
+                c.drawRoundRect(box, rr, rr, p);
+                if (i == cut) {
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(dp(3));
+                    p.setColor(ACCENT);
+                    box.inset(dp(1.5f), dp(1.5f));
+                    c.drawRoundRect(box, rr, rr, p);
+                    p.setStyle(Paint.Style.FILL);
+                }
+                p.setTypeface(Ui.bold);
+                p.setTextSize(dp(22));
+                p.setColor(i == cut ? ACCENT : Ios.GRAY);
+                c.drawText(String.valueOf(i), x + w / 2, h / 2 - (p.descent() + p.ascent()) / 2, p);
+            }
+            postInvalidateOnAnimation();
+        }
+    }
+
+    /**
+     * 기다리는 동안 움직이는 그림. WORKING: 그림체 변환이면 네 칸에 빛이 차례로 지나가고 별이 반짝,
+     * receipt면 영수증이 프린터에서 계속 나온다. DONE: 초록 체크, TROUBLE: 빨간 느낌표(바뀔 때 통 튄다).
+     */
+    final class ArtLoader extends View {
+        static final int WORKING = 0, DONE = 1, TROUBLE = 2;
+        boolean receipt;
+        private int mode = -1;
+        private long changedAt;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF box = new android.graphics.RectF();
+
+        ArtLoader(Context c) {
+            super(c);
+            p.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void setMode(int m) {
+            if (m == mode) return;
+            mode = m;
+            changedAt = SystemClock.uptimeMillis();
+            invalidate(); // 완료 표시는 그리기를 멈추므로 다시 깨운다
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float now = SystemClock.uptimeMillis();
+            float t = (now - changedAt) / 1000f;
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            float size = Math.min(Math.min(getWidth(), getHeight()), dp(receipt ? 320 : 240));
+            if (mode == DONE || mode == TROUBLE) {
+                float s = t < 0.45f ? 0.6f + 0.4f * (float) (1 - Math.cos(Math.min(1f, t / 0.3f) * Math.PI) / 2)
+                        + 0.08f * (float) Math.sin(Math.min(1f, t / 0.45f) * Math.PI) : 1f;
+                float r = size * 0.36f * s;
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(mode == DONE ? 0x2234C759 : 0x22FF3B30);
+                c.drawCircle(cx, cy, r * 1.25f, p);
+                p.setColor(mode == DONE ? Ios.GREEN : Ios.RED);
+                c.drawCircle(cx, cy, r, p);
+                if (mode == DONE) {
+                    Ui.drawGlyph(c, Ui.G_CHECK, cx, cy, r * 1.5f, Color.WHITE, 255);
+                } else {
+                    p.setColor(Color.WHITE);
+                    p.setTypeface(Ui.bold);
+                    p.setTextSize(r * 1.2f);
+                    c.drawText("!", cx, cy - (p.descent() + p.ascent()) / 2, p);
+                }
+                if (t < 0.6f) postInvalidateOnAnimation();
+                return;
+            }
+            if (receipt) drawReceipt(c, cx, cy, size, now);
+            else drawTiles(c, cx, cy, size, now);
+            postInvalidateOnAnimation();
+        }
+
+        private void drawTiles(Canvas c, float cx, float cy, float size, float now) {
+            float gap = size * 0.06f, tile = (size * 0.86f - gap) / 2, left = cx - tile - gap / 2, top = cy - tile - gap / 2;
+            float rr = tile * 0.18f;
+            for (int i = 0; i < 4; i++) {
+                float x = left + (i % 2) * (tile + gap), y = top + (i / 2) * (tile + gap);
+                // 칸마다 0.35초씩 늦게 빛이 지나간다
+                float phase = ((now / 1000f - i * 0.35f) % 1.8f + 1.8f) % 1.8f / 1.8f;
+                float glow = (float) Math.max(0, Math.sin(phase * Math.PI));
+                box.set(x, y, x + tile, y + tile);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(Ui.lerpColor(0xFFF0F0F3, 0xFFF3E8FF, glow));
+                c.drawRoundRect(box, rr, rr, p);
+                // 대각선 빛 줄기
+                c.save();
+                android.graphics.Path clip = new android.graphics.Path();
+                clip.addRoundRect(box, rr, rr, android.graphics.Path.Direction.CW);
+                c.clipPath(clip);
+                float sweep = x - tile + phase * tile * 3;
+                p.setShader(new android.graphics.LinearGradient(sweep, y, sweep + tile * 0.6f, y + tile * 0.3f,
+                        new int[]{0x00FFFFFF, 0xCCFFFFFF, 0x00FFFFFF}, null, android.graphics.Shader.TileMode.CLAMP));
+                c.drawRect(box, p);
+                p.setShader(null);
+                c.restore();
+                Ui.drawGlyph(c, Ui.G_SPARKLE, x + tile / 2, y + tile / 2, tile * (0.42f + 0.12f * glow),
+                        Ios.PURPLE, (int) (70 + 185 * glow));
+            }
+        }
+
+        private void drawReceipt(Canvas c, float cx, float cy, float size, float now) {
+            float w = size * 0.62f, slotH = size * 0.09f, top = cy - size * 0.42f;
+            float cycle = (now / 1000f % 2.2f) / 2.2f;
+            float len = size * 0.78f * Math.min(1f, cycle / 0.8f);
+            float fade = cycle > 0.8f ? 1f - (cycle - 0.8f) / 0.2f : 1f;
+            // 종이
+            box.set(cx - w / 2 + dp(6), top + slotH / 2, cx + w / 2 - dp(6), top + slotH / 2 + len);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.WHITE);
+            p.setAlpha((int) (255 * fade));
+            c.drawRect(box, p);
+            p.setColor(0xFFE0E0E5);
+            p.setAlpha((int) (255 * fade));
+            for (float y = box.top + dp(18); y < box.bottom - dp(8); y += dp(16)) {
+                float lw = (y / dp(16)) % 3 == 0 ? 0.5f : 0.8f;
+                c.drawRect(box.left + dp(14), y, box.left + dp(14) + (box.width() - dp(28)) * lw, y + dp(5), p);
+            }
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(1.5f));
+            p.setColor(0xFFD1D1D6);
+            p.setAlpha((int) (255 * fade));
+            c.drawRect(box, p);
+            p.setAlpha(255);
+            // 프린터 입구
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Ios.LABEL);
+            box.set(cx - w / 2, top, cx + w / 2, top + slotH);
+            c.drawRoundRect(box, slotH / 2, slotH / 2, p);
         }
     }
 

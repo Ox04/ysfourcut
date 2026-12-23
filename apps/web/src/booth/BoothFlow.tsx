@@ -5,7 +5,7 @@ import { ApiError, api, flowReport, isSessionLost, opsLog } from '../api/client'
 import { reconnect, silentReconnect } from '../api/reconnect';
 import { describeError } from '../api/contract';
 import { CameraPreview } from '../camera/CameraPreview';
-import { useCamera } from '../camera/useCamera';
+import { CAMERA_CHANGED, useCamera } from '../camera/useCamera';
 import { useCaptureSession } from '../camera/useCaptureSession';
 import { toPrintJobBitmap } from '../compose/printJobBitmap';
 import { useStripComposition } from '../compose/useStripComposition';
@@ -50,6 +50,9 @@ type CleanupState = {
   message: string | null;
 };
 
+
+/** 촬영이 끝나면 자동으로 이 그림체로 바꾼다(관리자가 켜 두었고 이 그림체가 있을 때). 손님이 '사진 그대로'로 바꿀 수 있다. */
+const DEFAULT_ART_STYLE = 'mascot';
 
 /** 이 부스 화면(페이지)을 구분하는 짧은 번호. 회차 번호의 앞부분. */
 const PAGE_ID = Math.random().toString(36).slice(2, 10).padEnd(8, '0');
@@ -116,7 +119,7 @@ export function BoothFlow({
 
   // 93번: AI 그림체. 관리자가 켜 두었을 때만 고를 수 있다. null이면 사진 그대로.
   const [artInfo, setArtInfo] = useState<StylizeInfoResponse | null>(null);
-  const [artStyle, setArtStyle] = useState<string | null>(null);
+  const [artStyle, setArtStyle] = useState<string | null>(DEFAULT_ART_STYLE);
   const [artRetry, setArtRetry] = useState(0);
   // 96번: 서버를 다시 켜서 세션이 사라지면 페이지를 다시 열지 않고 세션만 새로 받는다(손님 사진 유지).
   const [connection, setConnection] = useState<'ok' | 'reconnecting' | 'lost'>('ok');
@@ -135,7 +138,7 @@ export function BoothFlow({
       if (isSessionLost(e)) onSessionLost();
     });
   }, [step, deviceRevision, connection, onSessionLost]);
-  const activeArt = artInfo?.ready ? artStyle : null;
+  const activeArt = artInfo?.ready && artInfo.styles.some((s) => s.id === artStyle) ? artStyle : null;
   // 95번: 손님 한 회차 번호. 이 화면(페이지) 번호 + 촬영 세션 번호. 관리자 회차 화면이 이걸로 묶는다.
   const flowId = `${PAGE_ID}-${capture.state.sessionId}`;
   const art = useStylizedPhotos(shotUrls, activeArt, artRetry, flowId);
@@ -172,6 +175,16 @@ export function BoothFlow({
       void camera.start();
     }
   }, [camera]);
+
+  // 장치 패널에서 카메라를 바꾸면 시작 화면에서는 바로 다시 연다(촬영 중에는 다음 시작 때 바뀐다).
+  const cameraStart = camera.start;
+  useEffect(() => {
+    const onChanged = () => {
+      if (step === 'start') void cameraStart();
+    };
+    window.addEventListener(CAMERA_CHANGED, onChanged);
+    return () => window.removeEventListener(CAMERA_CHANGED, onChanged);
+  }, [step, cameraStart]);
 
   // 출력 중에는 바깥(장치 패널)의 설정 변경도 잠근다.
   useEffect(() => {
@@ -289,7 +302,7 @@ export function BoothFlow({
     capture.cancel();
     print.reset();
     setSettings(DEFAULT_SETTINGS);
-    setArtStyle(null);
+    setArtStyle(DEFAULT_ART_STYLE);
 
     // ② 서버 결과를 정리한다.
     let cleared: { clearedJobs: number; remainingJobs: number } | null = null;
@@ -361,7 +374,7 @@ export function BoothFlow({
   }, [printFailureCode, onSessionLost]);
 
   const previewMessage = activeArt && art.status === 'working'
-    ? 'AI가 그림으로 바꾸는 중이에요. 30초쯤 걸려요…'
+    ? `${artInfo?.styles.find((s) => s.id === activeArt)?.name ?? '그림'}(으)로 바꾸는 중이에요`
     : activeArt && art.status === 'error'
       ? (art.message ?? '그림으로 바꾸지 못했어요.')
       : strip.error
@@ -615,7 +628,7 @@ export function BoothFlow({
             artInfo?.ready
               ? {
                   styles: artInfo.styles,
-                  value: artStyle,
+                  value: activeArt,
                   working: art.status === 'working',
                   failed: art.status === 'error',
                   onChange: setArtStyle,

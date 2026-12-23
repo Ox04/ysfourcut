@@ -12,6 +12,7 @@ import { AdminPanel } from './admin/AdminPanel';
 import { RemotePanel } from './remote/RemotePanel';
 import { BoothFlow } from './booth/BoothFlow';
 import { BoothPreview } from './booth/BoothPreview';
+import { CameraPicker } from './camera/CameraPicker';
 import DevPrintCheck from './dev/DevPrintCheck';
 import { Button } from './ui/Button';
 import { StatusBadge, TicketPanel } from './ui/parts';
@@ -162,6 +163,8 @@ export default function App() {
         <details className="device-panel">
           <summary>장치·점검 (운영 도구)</summary>
           <div className="device-panel__body">
+            <CameraPicker disabled={printBusy} />
+
             <TicketPanel title="프린터 프로필">
               <p className="device-panel__meta">
                 <strong>{state.profile.profile.displayName}</strong> · {state.profile.profile.profileId}
