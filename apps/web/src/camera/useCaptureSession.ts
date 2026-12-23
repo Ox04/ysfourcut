@@ -90,6 +90,15 @@ export function useCaptureSession(
     );
   }, []);
 
+  /** 캡처 실패: 문구를 보이고 세션을 취소한다(찍힌 사진 URL도 놓는다). */
+  const failCapture = useCallback((message: string) => {
+    setCaptureError(message);
+    const cancelled = cancelSession(stateRef.current);
+    stateRef.current = cancelled.state;
+    setState(cancelled.state);
+    cancelled.effects.forEach((effect) => effect.type === 'release-url' && URL.revokeObjectURL(effect.url));
+  }, []);
+
   /** 지금 영상 프레임을 캡처한다. 준비 전이면 다음 프레임에서 다시 시도한다. */
   const captureFrame = useCallback(
     (sessionId: number, captureToken: number, startedAtMs = Date.now()) => {
@@ -100,13 +109,7 @@ export function useCaptureSession(
       // 준비되지 않은 검은 프레임은 확정하지 않는다. 다만 무한히 기다리지도 않는다.
       if (!video || !isFrameReady(video)) {
         if (Date.now() - startedAtMs > FRAME_WAIT_MS) {
-          setCaptureError('카메라 영상을 받지 못했어요. 다시 시도해 주세요.');
-          const cancelled = cancelSession(stateRef.current);
-          stateRef.current = cancelled.state;
-          setState(cancelled.state);
-          cancelled.effects.forEach(
-            (effect) => effect.type === 'release-url' && URL.revokeObjectURL(effect.url),
-          );
+          failCapture('카메라 영상을 받지 못했어요. 다시 시도해 주세요.');
           return;
         }
 
@@ -118,15 +121,16 @@ export function useCaptureSession(
         return;
       }
 
+      // 실패하면 '촬영 중'에 멈춰 있지 않게 세션을 취소한다(다시 시작 버튼·유휴 정리가 동작하게).
       const canvas = drawFrame(video, mirroredRef.current);
       if (!canvas) {
-        setCaptureError('이 브라우저에서 사진을 만들지 못했어요.');
+        failCapture('이 브라우저에서 사진을 만들지 못했어요.');
         return;
       }
 
       canvas.toBlob((blob) => {
         if (!blob) {
-          if (mountedRef.current) setCaptureError('사진을 저장하지 못했어요. 다시 시도해 주세요.');
+          if (mountedRef.current && isCurrent(sessionId, captureToken)) failCapture('사진을 저장하지 못했어요. 다시 시도해 주세요.');
           return;
         }
 
@@ -167,7 +171,7 @@ export function useCaptureSession(
         }
       }, 'image/png');
     },
-    [isCurrent, videoRef],
+    [isCurrent, videoRef, failCapture],
   );
 
   useEffect(() => {

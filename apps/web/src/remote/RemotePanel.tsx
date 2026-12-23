@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError, api } from '../api/client';
+import { ApiError, api, isSessionLost } from '../api/client';
+import { reconnect } from '../api/reconnect';
 import type { RemoteBoothState, RemoteCommandName, RemoteStateResponse } from '../api/contract';
 
 // 94번: 리모컨 화면(#remote). 토스 프론트 앱이 띄우고, PC·아이패드 브라우저에서도 그대로 쓴다.
@@ -29,6 +30,8 @@ export function RemotePanel() {
         setRemote(await api.remoteState());
         setError(null);
       } catch (e) {
+        // 서버를 다시 켜서 세션이 사라졌으면 스스로 다시 연결한다(토스 기기에는 주소창이 없다).
+        if (isSessionLost(e) && reconnect('remote')) return;
         setError(e instanceof ApiError ? e.message : '노트북 부스 프로그램에 연결하지 못했어요.');
       }
       if (!stopped) timer = window.setTimeout(() => void poll(), POLL_MS);

@@ -40,18 +40,50 @@ import {
 export class ApiError extends Error {
   readonly status: number;
   readonly detail: ApiErrorDetail;
+  /**
+   * 호스트가 직접 만든 오류 본문인지. false면 중간(개발 프록시 등)이 만든 응답이라
+   * 호스트가 요청을 받았는지 알 수 없다(재시작·연결 끊김).
+   */
+  readonly structured: boolean;
 
-  constructor(status: number, detail: ApiErrorDetail) {
+  constructor(status: number, detail: ApiErrorDetail, structured = true) {
     super(detail.message);
     this.name = 'ApiError';
     this.status = status;
     this.detail = detail;
+    this.structured = structured;
   }
 
   get code(): string {
     return this.detail.code;
   }
 }
+
+/** 서버를 다시 켜서 세션이 사라진 경우. 다시 연결(/pair)하면 된다. */
+export function isSessionLost(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 401 &&
+    (error.code === 'SESSION_INVALID' || error.code === 'SESSION_REQUIRED')
+  );
+}
+
+/**
+ * 호스트가 판정했는지 모르는 실패: 네트워크 끊김·시간 초과·프록시가 만든 오류·게이트웨이 오류.
+ * 이때 출력은 같은 작업 번호로 상태를 다시 물어야 한다(새 번호로 다시 보내면 두 장이 나올 수 있다).
+ */
+export function isConnectionLoss(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  return !error.structured || error.status === 502 || error.status === 503 || error.status === 504;
+}
+
+/** 다시 연결 주소. 개발(5173)에서는 호스트(4317)의 /pair로 가야 한다. */
+export function pairingRedirectUrl(to: 'admin' | 'remote' | 'printer' | 'reconnect' | null, isDev: boolean): string {
+  return `${pairingUrl(isDev)}${to ? `?to=${to}` : ''}`;
+}
+
+/** 기본 요청 제한 시간. 호스트가 멈춰도 화면이 영원히 기다리지 않게 한다(AI 변환은 따로 더 길게 준다). */
+export const REQUEST_TIMEOUT_MS = 15_000;
 
 /**
  * 상대 경로 `/api`만 사용한다. 개발에서는 Vite가 4317로 프록시하므로
@@ -60,6 +92,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
+    signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     cache: 'no-store',
     credentials: 'same-origin',
     headers: {
@@ -70,24 +103,29 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    throw new ApiError(response.status, await readErrorDetail(response));
+    throw await toApiError(response);
   }
 
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
-async function readErrorDetail(response: Response): Promise<ApiErrorDetail> {
+/** 응답을 ApiError로. 호스트의 구조화된 본문이 아니면 structured=false로 표시한다. */
+export async function toApiError(response: Response): Promise<ApiError> {
   try {
     const body = (await response.json()) as ApiErrorBody;
     if (body?.error?.code) {
-      return body.error;
+      return new ApiError(response.status, body.error);
     }
   } catch {
     // 구조화된 본문이 아니면 아래 기본값을 쓴다.
   }
 
-  return { code: 'INTERNAL_ERROR', message: `요청이 실패했습니다 (HTTP ${response.status}).` };
+  return new ApiError(
+    response.status,
+    { code: 'INTERNAL_ERROR', message: `요청이 실패했습니다 (HTTP ${response.status}).` },
+    false,
+  );
 }
 
 export const api = {
@@ -167,7 +205,10 @@ export const api = {
   adminJobs: () => request<AdminJobDetail[]>('/api/admin/jobs'),
 
   /** 가짜 프린터 창: 서버가 마지막으로 화면 출력한 작업(순번). */
-  printerFeed: () => request<{ seq: number; clientJobId: string | null }>('/api/printer/feed'),
+  printerFeed: (after: number | null) =>
+    request<{ seq: number; jobs: { seq: number; clientJobId: string }[] }>(
+      `/api/printer/feed${after === null ? '' : `?after=${after}`}`,
+    ),
 
   uploadPhoto: (label: string, imageBase64: string, flow?: FlowTag) =>
     request<void>('/api/ops/photo', {
@@ -251,11 +292,12 @@ export async function fetchArtifactBlobUrl(clientJobId: string, kind: ArtifactKi
       cache: 'no-store',
       credentials: 'same-origin',
       headers: { [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS * 2),
     },
   );
 
   if (!response.ok) {
-    throw new ApiError(response.status, await readErrorDetail(response));
+    throw await toApiError(response);
   }
 
   return URL.createObjectURL(await response.blob());
@@ -294,8 +336,9 @@ export async function fetchAdminArtifactUrl(clientJobId: string, kind: ArtifactK
     cache: 'no-store',
     credentials: 'same-origin',
     headers: { [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS * 2),
   });
-  if (!response.ok) throw new ApiError(response.status, await readErrorDetail(response));
+  if (!response.ok) throw await toApiError(response);
   return URL.createObjectURL(await response.blob());
 }
 
@@ -328,8 +371,9 @@ export async function fetchArchiveUrl(day: string, name: string): Promise<string
   const response = await fetch(`/api/admin/archive/${encodeURIComponent(day)}/${encodeURIComponent(name)}`, {
     credentials: 'same-origin',
     headers: { [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS * 2),
   });
-  if (!response.ok) throw new ApiError(response.status, await readErrorDetail(response));
+  if (!response.ok) throw await toApiError(response);
   return URL.createObjectURL(await response.blob());
 }
 

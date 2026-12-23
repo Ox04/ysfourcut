@@ -1,6 +1,6 @@
 import { DEFAULT_DITHER_METHOD, type BleedModel, type DitherMethod, type FrameStyle, type StripOrientation } from '@ysfourcut/imaging';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, api, fetchAdminArtifactUrl, fetchArchiveUrl } from '../api/client';
+import { ApiError, api, fetchAdminArtifactUrl, fetchArchiveUrl, flowReport } from '../api/client';
 import type { AdminFlowView, FlowComposeSettings, FlowCut, StyleView } from '../api/contract';
 import { usePrinterProfile, type PrinterPaper } from '../booth/usePrinterProfile';
 import { PhotoWorkerClient } from '../compose/photoWorkerClient';
@@ -398,7 +398,8 @@ function Recompose({
         profileRevision: paper.revision,
         bitmap: toPrintJobBitmap(result.strip.bitmap),
       });
-      await api.flowReport(flow.id, {
+      // 기록 실패는 출력 실패가 아니다(접수는 됐다). 기다리지 않아야 '실패'로 보고 또 누르는 일이 없다.
+      flowReport(flow.id, {
         step: 'print',
         status: 'info',
         message: `관리자 다시 합성·출력 ${clientJobId.slice(0, 8)} (${result.useAi ? 'AI 그림' : '원본 사진'})`,
@@ -473,23 +474,29 @@ function PrintRow({
 }) {
   const [image, setImage] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   useEffect(() => () => {
     if (image) URL.revokeObjectURL(image);
   }, [image]);
 
   const reprint = async () => {
+    if (busy) return; // 두 번 눌러 두 장 나오지 않게
+    setBusy(true);
     try {
       const job = await api.adminReprint(print.jobId, 'current');
-      await api.flowReport(flowId, {
+      flowReport(flowId, {
         step: 'print',
         status: 'info',
         message: `관리자 같은 비트맵 다시 출력 ${job.clientJobId.slice(0, 8)} ← ${print.jobId.slice(0, 8)}`,
         jobId: job.clientJobId,
         byAdmin: true,
       });
+      setMessage(`새 작업 ${job.clientJobId.slice(0, 8)}을 접수했어요.`);
       onChanged();
     } catch (e) {
       setMessage(errorText(e, '다시 출력하지 못했어요.'));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -514,7 +521,7 @@ function PrintRow({
         {image && <img className="flows__preview" src={image} alt="출력 결과" />}
       </td>
       <td>
-        <button className="admin__link" disabled={!print.canReprint} onClick={() => void reprint()}>
+        <button className="admin__link" disabled={busy || !print.canReprint} onClick={() => void reprint()}>
           같은 비트맵 다시 출력
         </button>{' '}
         <button className="admin__link" onClick={() => void showImage()}>

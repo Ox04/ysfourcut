@@ -61,9 +61,13 @@ public static class OpsEndpoints
 
     public static void MapOpsEndpoints(this WebApplication app)
     {
-        // 가짜 프린터 창이 1초마다 묻는다: 마지막 화면 출력 순번과 작업 번호. 이미지는 관리자 결과 API로 받는다.
-        app.MapGet("/api/printer/feed", (PrinterFeed feed) =>
-            Results.Ok(new { seq = feed.Last.Seq, clientJobId = feed.Last.JobId })).RequireLocalSession();
+        // 가짜 프린터 창이 1초마다 묻는다: after 다음의 화면 출력들(순번·작업 번호). 이미지는 관리자 결과 API로 받는다.
+        // after 없이 물으면 지금 순번만 준다(창을 연 순간 이전 출력은 다시 내지 않는다).
+        app.MapGet("/api/printer/feed", (long? after, PrinterFeed feed) =>
+        {
+            var (seq, items) = feed.After(after ?? long.MaxValue);
+            return Results.Ok(new { seq, jobs = items.Select(i => new { seq = i.Seq, clientJobId = i.JobId }) });
+        }).RequireLocalSession();
 
         // 손님 화면·리모컨에서 난 오류(촬영 실패, AI 변환 실패, 화면 예외 등). 글자만 받는다.
         app.MapPost("/api/ops/client-log", (ClientLogRequest? request, HttpContext context, OpsLog ops) =>
@@ -140,11 +144,14 @@ public static class OpsEndpoints
             return Results.NoContent();
         }).RequireLocalSession();
 
-        app.MapGet("/api/admin/flows", (int? limit, FlowStore flows, PrintJobManager jobs) =>
+        app.MapGet("/api/admin/flows", (int? limit, FlowStore flows, PrintJobManager jobs, PrintJobRecordStore records) =>
             Results.Ok(flows.Recent(Math.Clamp(limit ?? 30, 1, 200)).Select(f => new AdminFlowView(f, [.. f.Prints.Select(p =>
             {
                 var job = jobs.FindAny(p.JobId);
-                return new FlowPrintView(p.JobId, p.At, p.ByAdmin, job?.State, job?.FailureMessage, job?.Bitmap is not null);
+                if (job is not null) return new FlowPrintView(p.JobId, p.At, p.ByAdmin, job.State, job.FailureMessage, job.Bitmap is not null);
+                // 서버를 다시 켠 뒤에는 메모리에 없다. 디스크 작업 기록으로 마지막 상태를 보여 준다.
+                var record = Guid.TryParse(p.JobId, out _) ? records.TryRead(p.JobId) : null;
+                return new FlowPrintView(p.JobId, p.At, p.ByAdmin, record?.State, record?.FailureCode, false);
             })])).ToList())).RequireLocalSession();
 
         // 관리자: 이 컷만 AI 다시(보관함의 AI 입력, 없으면 원본 컷으로). 유료 호출이므로 관리자가 누를 때만.
@@ -191,10 +198,10 @@ public static class OpsEndpoints
 
         app.MapGet("/api/admin/archive/{day}/{name}", (string day, string name, ImageArchive archive) =>
         {
-            var path = archive.FilePath(day, name);
-            if (path is null) return ApiResults.Error(404, ErrorCodes.ArtifactNotFound, "파일이 없어요.");
+            var bytes = archive.Read(day, name);
+            if (bytes is null) return ApiResults.Error(404, ErrorCodes.ArtifactNotFound, "파일이 없어요(방금 지웠을 수 있어요).");
             var type = Path.GetExtension(name) switch { ".png" => "image/png", ".jpg" => "image/jpeg", _ => "application/json" };
-            return Results.File(path, type, name);
+            return Results.File(bytes, type, name);
         }).RequireLocalSession();
 
         // day 없음 = 전체, name 없음 = 그 날짜 전체.
@@ -205,9 +212,11 @@ public static class OpsEndpoints
                 return ApiResults.Error(400, ErrorCodes.ValidationFailed, "schemaVersion과 day(선택), name(선택)을 보내 주세요.");
             }
 
-            var count = archive.Delete(request.Day, request.Name);
-            ops.Info("admin", $"보관함 삭제 {count}개 ({request.Day ?? "전체"}{(request.Name is null ? "" : "/" + request.Name)})");
-            return Results.Ok(new { deleted = count });
+            var (count, failed) = archive.Delete(request.Day, request.Name);
+            var what = $"{request.Day ?? "전체"}{(request.Name is null ? "" : "/" + request.Name)}";
+            if (failed.Count > 0) ops.Warn("admin", $"보관함 삭제 {count}개, 못 지움 {failed.Count}개 ({what})", null, null, string.Join(", ", failed.Take(10)));
+            else ops.Info("admin", $"보관함 삭제 {count}개 ({what})");
+            return Results.Ok(new { deleted = count, failed });
         }).RequireLocalSession();
 
         // 보관함의 비트맵으로 다시 출력(서버를 다시 켠 뒤에도 가능). 관리자가 누를 때만.
@@ -216,15 +225,20 @@ public static class OpsEndpoints
             PrintJobManager jobs, PrinterProfileStore store, FakePrinterSwitch fake, HostInfo host,
             InMemoryReceiptArtifactStore artifacts, OpsLog ops) =>
         {
-            var path = name.Contains("_bitmap-") && name.EndsWith(".json") ? archive.FilePath(day, name) : null;
+            var bytes = name.Contains("_bitmap-") && name.EndsWith(".json") ? archive.Read(day, name) : null;
             if (request is null || request.SchemaVersion != ApiSchema.Version)
             {
                 return ApiResults.Error(400, ErrorCodes.SchemaVersionUnsupported, $"지원하는 schemaVersion은 {ApiSchema.Version}입니다.");
             }
 
-            if (path is null || ImageArchive.ReadBitmap(File.ReadAllBytes(path)) is not { } bitmap)
+            if (bytes is null)
             {
                 return ApiResults.Error(404, ErrorCodes.ArtifactNotFound, "보관함에 그 비트맵이 없어요.");
+            }
+
+            if (ImageArchive.ReadBitmap(bytes) is not { } bitmap)
+            {
+                return ApiResults.Error(409, ErrorCodes.ArtifactNotFound, "보관함 비트맵 파일이 깨져 있어요(잘림·수정). 회차에서 다시 합성해 주세요.");
             }
 
             return Reprint(bitmap, name, context.GetLocalSession().SessionId, request, jobs, store, fake, host, artifacts, ops);
@@ -318,6 +332,12 @@ public static class OpsEndpoints
             {
                 return ApiResults.Error(409, ErrorCodes.ProfileChanged,
                     $"지금 프로필 폭({profile.Paper.ContentWidthDots}dot)보다 비트맵({bitmap.WidthDots}dot)이 넓어요.");
+            }
+
+            if (bitmap.HeightDots > profile.Limits.MaxContentHeightDots)
+            {
+                return ApiResults.Error(409, ErrorCodes.ProfileChanged,
+                    $"비트맵 길이({bitmap.HeightDots}dot)가 지금 프로필 한도({profile.Limits.MaxContentHeightDots}dot)를 넘어요.");
             }
 
             var newId = Guid.NewGuid().ToString();

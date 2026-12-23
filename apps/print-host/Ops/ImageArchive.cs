@@ -61,7 +61,11 @@ public sealed partial class ImageArchive(string? stateDirectory, TimeProvider cl
         {
             var dir = Path.Combine(Root, day);
             Directory.CreateDirectory(dir);
-            File.WriteAllBytes(Path.Combine(dir, name), bytes);
+            // 쓰다 꺼져도 앞 내용이 반쪽으로 남지 않게 임시 파일에 쓴 뒤 바꿔 끼운다.
+            var target = Path.Combine(dir, name);
+            var temp = target + ".tmp";
+            File.WriteAllBytes(temp, bytes);
+            File.Move(temp, target, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -75,14 +79,36 @@ public sealed partial class ImageArchive(string? stateDirectory, TimeProvider cl
         if (Root is null || !Directory.Exists(Root)) yield break;
         foreach (var d in Days())
         {
-            foreach (var f in Directory.GetFiles(Path.Combine(Root, d.Day), pattern).OrderByDescending(f => f))
+            string[] files;
+            try
+            {
+                files = Directory.GetFiles(Path.Combine(Root, d.Day), pattern);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue; // 못 읽는 날짜 폴더 하나 때문에 전체를 멈추지 않는다.
+            }
+
+            foreach (var f in files.OrderByDescending(f => f))
             {
                 yield return (d.Day, f);
             }
         }
     }
 
-    public byte[]? Read(string day, string name) => FilePath(day, name) is { } path ? File.ReadAllBytes(path) : null;
+    /// <summary>파일 내용. 없거나(방금 지움) 못 읽으면 null.</summary>
+    public byte[]? Read(string day, string name)
+    {
+        if (FilePath(day, name) is not { } path) return null;
+        try
+        {
+            return File.ReadAllBytes(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>다시 출력용 최종 1비트 비트맵. 재시작 뒤에도 보관함에서 다시 출력할 수 있다.</summary>
     public void SaveBitmap(string session, string job, DecodedBitmap bitmap)
@@ -92,7 +118,14 @@ public sealed partial class ImageArchive(string? stateDirectory, TimeProvider cl
     {
         try
         {
-            return JsonSerializer.Deserialize<DecodedBitmap>(bytes, Json);
+            // 파일이 잘렸거나 손으로 고쳐졌으면 다시 출력하지 않는다(실물 모드에서 '결과 불명'이 되지 않게).
+            return JsonSerializer.Deserialize<DecodedBitmap>(bytes, Json) is { } b
+                && b.Data is not null && b.SourceDigest is not null
+                && b.WidthDots > 0 && b.HeightDots > 0
+                && b.StrideBytes == (b.WidthDots + 7) / 8
+                && b.Data.Length == b.StrideBytes * b.HeightDots
+                ? b
+                : null;
         }
         catch (JsonException)
         {
@@ -108,8 +141,15 @@ public sealed partial class ImageArchive(string? stateDirectory, TimeProvider cl
             .OrderByDescending(d => d.Name)
             .Select(d =>
             {
-                var files = d.GetFiles();
-                return new ArchiveDay(d.Name, files.Length, files.Sum(f => f.Length));
+                try
+                {
+                    var files = d.GetFiles();
+                    return new ArchiveDay(d.Name, files.Length, files.Sum(f => f.Length));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return new ArchiveDay(d.Name, 0, 0); // 못 읽는 폴더(권한·방금 지움)
+                }
             })];
     }
 
@@ -130,29 +170,72 @@ public sealed partial class ImageArchive(string? stateDirectory, TimeProvider cl
         return File.Exists(path) ? path : null;
     }
 
-    public int Delete(string? day, string? name)
+    /// <summary>지운 파일 수와 못 지운 날짜·파일. 하나가 실패해도 나머지는 지운다.</summary>
+    public (int Deleted, IReadOnlyList<string> Failed) Delete(string? day, string? name)
     {
-        if (Root is null || !Directory.Exists(Root)) return 0;
-        if (day is null)
-        {
-            var count = Days().Sum(d => d.Files);
-            foreach (var d in Days()) Directory.Delete(Path.Combine(Root, d.Day), true);
-            return count;
-        }
+        if (Root is null || !Directory.Exists(Root)) return (0, []);
+        var failed = new List<string>();
+        var deleted = 0;
 
         if (name is null)
         {
-            var dir = DayDir(day);
-            if (dir is null) return 0;
-            var count = Directory.GetFiles(dir).Length;
-            Directory.Delete(dir, true);
-            return count;
+            var days = day is null ? Days().Select(d => d.Day) : DayDir(day) is null ? [] : [day];
+            foreach (var d in days)
+            {
+                var dir = Path.Combine(Root, d);
+                var before = SafeFiles(dir).Length;
+                try
+                {
+                    Directory.Delete(dir, true);
+                    deleted += before;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // 부스가 마침 오늘 폴더에 쓰는 중이거나 못 지우는 하위 폴더가 있으면 폴더째 못 지운다.
+                    // 남은 파일을 하나씩 지우고, 실제로 사라진 만큼만 센다.
+                    foreach (var f in SafeFiles(dir))
+                    {
+                        try
+                        {
+                            File.Delete(f);
+                        }
+                        catch (Exception fx) when (fx is IOException or UnauthorizedAccessException)
+                        {
+                            failed.Add($"{d}/{Path.GetFileName(f)}");
+                        }
+                    }
+
+                    deleted += before - SafeFiles(dir).Length;
+                    if (failed.Count == 0 || !failed[^1].StartsWith(d, StringComparison.Ordinal)) failed.Add(d);
+                }
+            }
+
+            return (deleted, failed);
         }
 
-        var path = FilePath(day, name);
-        if (path is null) return 0;
-        File.Delete(path);
-        return 1;
+        var path = day is null ? null : FilePath(day, name);
+        if (path is null) return (0, []);
+        try
+        {
+            File.Delete(path);
+            return (1, []);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (0, [$"{day}/{name}"]);
+        }
+    }
+
+    private static string[] SafeFiles(string dir)
+    {
+        try
+        {
+            return Directory.Exists(dir) ? Directory.GetFiles(dir) : [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     private string? DayDir(string day)

@@ -1,5 +1,20 @@
 import { useEffect, useState } from 'react';
-import { ApiError, api, fetchAdminArtifactUrl, takeBootstrapCodeFromLocation } from '../api/client';
+import { api, fetchAdminArtifactUrl, isSessionLost, takeBootstrapCodeFromLocation } from '../api/client';
+import { reconnect } from '../api/reconnect';
+
+// 주소의 일회용 코드는 한 번만 교환한다(StrictMode 두 번 실행·1초 폴링이 겹쳐도).
+// 이 창을 실제로 열었을 때만 꺼낸다(다른 화면의 코드를 가져가지 않게).
+let boot: Promise<unknown> | null = null;
+function bootOnce() {
+  if (!boot) {
+    const code = takeBootstrapCodeFromLocation(window.location, window.history);
+    boot = code ? api.bootstrap(code).catch(() => undefined) : Promise.resolve();
+  }
+  return boot;
+}
+
+/** 한 장을 보여 주는 최소 시간. 1초 사이에 여러 장이 나와도 하나씩 차례로 나온다. */
+const SHOW_MS = 1500;
 
 /**
  * 가짜 프린터 창. 서버의 출력 알림(/api/printer/feed)을 1초마다 묻고, 새 화면 출력이 생기면
@@ -15,30 +30,39 @@ export function PrinterWindow() {
     document.title = 'YS Fourcut 프린터';
     let seen: number | null = null; // 창을 연 순간 이전 출력은 다시 내지 않는다.
     let stopped = false;
+    let running = false; // 앞 요청이 안 끝났으면 겹쳐 묻지 않는다.
 
     const tick = async () => {
+      if (running) return;
+      running = true;
       try {
-        const code = takeBootstrapCodeFromLocation(window.location, window.history);
-        if (code) await api.bootstrap(code);
-        const feed = await api.printerFeed();
+        await bootOnce();
+        const feed = await api.printerFeed(seen);
         setOffline(false);
-        if (seen !== null && feed.seq !== seen && feed.clientJobId) {
-          const url = await fetchAdminArtifactUrl(feed.clientJobId, 'appearance');
-          if (stopped) {
-            URL.revokeObjectURL(url);
-            return;
-          }
-          setReceipt({ id: feed.seq, url });
-          setCount((n) => n + 1);
-        }
-        seen = feed.seq;
-      } catch (error) {
-        // 세션이 끊겼으면(서버 재시작) 다시 연결해서 이 창으로 돌아온다.
-        if (error instanceof ApiError && error.status === 401) {
-          window.location.href = '/pair?to=printer';
+        if (seen === null || feed.seq < seen) {
+          // 처음 열었거나 서버를 다시 켜서 순번이 처음부터 다시 시작했다.
+          seen = feed.seq;
           return;
         }
+
+        for (const job of feed.jobs) {
+          seen = job.seq;
+          const url = await fetchAdminArtifactUrl(job.clientJobId, 'appearance').catch(() => null);
+          if (stopped) {
+            if (url) URL.revokeObjectURL(url);
+            return;
+          }
+          if (!url) continue; // 이미 지워진 이미지(손님이 처음으로)면 건너뛴다.
+          setReceipt({ id: job.seq, url });
+          setCount((n) => n + 1);
+          if (feed.jobs.length > 1) await new Promise((resolve) => setTimeout(resolve, SHOW_MS));
+        }
+      } catch (error) {
+        // 세션이 끊겼으면(서버 재시작) 다시 연결해서 이 창으로 돌아온다. 방금 시도했으면 기다린다.
+        if (isSessionLost(error) && reconnect('printer')) return;
         setOffline(true);
+      } finally {
+        running = false;
       }
     };
 

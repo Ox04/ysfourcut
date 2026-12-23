@@ -160,7 +160,16 @@ public static class StylizeEndpoints
                 return ApiResults.Error(409, ErrorCodes.ValidationFailed, "가상 모드 서버에서는 이미 가짜 프린터로만 출력합니다.");
             }
 
-            fake.On = update.Fake;
+            try
+            {
+                fake.On = update.Fake;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                ops.Error("admin", "가짜 프린터 설정을 저장하지 못해 바꾸지 않았어요(설정 폴더 권한·디스크 확인).", null, null, ex.Message);
+                return ApiResults.Error(500, ErrorCodes.InternalError, "가짜 프린터 설정 파일을 쓰지 못해 그대로 두었어요. 설정 폴더 권한·디스크를 확인하세요.");
+            }
+
             ops.Info("admin", update.Fake ? "가짜 프린터 켬(종이 대신 화면)" : "가짜 프린터 끔(실물 출력)");
             return Results.Ok(BuildStatus(service, jobs, profiles, host, fake));
         }).RequireLocalSession();

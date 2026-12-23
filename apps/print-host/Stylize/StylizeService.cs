@@ -36,7 +36,7 @@ public sealed class StylizeException(int statusCode, string code, string message
 /// 관리자가 켰을 때만 동작한다. 사진과 결과는 메모리에서만 다루고 로그·파일에 남기지 않는다.
 /// 키는 환경변수 OPENAI_API_KEY에서만 읽는다(설정 파일·응답·로그에 넣지 않는다).
 /// </summary>
-public sealed class StylizeService
+public sealed partial class StylizeService
 {
     public const string DefaultModel = "gpt-image-2.6-sunburst";
     public static readonly string[] Qualities = ["low", "medium", "high"];
@@ -211,8 +211,7 @@ public sealed class StylizeService
             string? upstream = null;
             try { upstream = JsonDocument.Parse(body).RootElement.GetProperty("error").GetProperty("message").GetString(); }
             catch (Exception) { }
-            throw new StylizeException(502, "STYLIZE_FAILED",
-                $"OpenAI 오류 {(int)response.StatusCode}: {upstream ?? "응답을 해석하지 못했어요."}");
+            throw new StylizeException(502, "STYLIZE_FAILED", $"OpenAI 오류 {(int)response.StatusCode}: {DescribeUpstream(response.StatusCode, upstream)}");
         }
 
         var root = JsonDocument.Parse(body).RootElement;
@@ -237,9 +236,30 @@ public sealed class StylizeService
                 OutputTokens = u.OutputTokens + output,
             };
             try { WriteJson(_usagePath, _usage); }
-            catch (IOException ex) { _logger.LogWarning("사용량 파일을 쓰지 못했습니다: {Type}", ex.GetType().Name); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 사용량 파일 문제로 이미 비용이 든 변환 결과를 버리지 않는다.
+                _logger.LogWarning("사용량 파일을 쓰지 못했습니다: {Type}", ex.GetType().Name);
+            }
         }
     }
+
+    /// <summary>
+    /// OpenAI 오류 문구를 운영 로그·화면용으로. 키 오류(401/403) 문구에는 가린 키 일부가 들어 있으므로 옮기지 않고,
+    /// 그 밖의 문구에서도 sk-로 시작하는 조각은 지운다. 자주 나는 상황은 할 일을 덧붙인다.
+    /// </summary>
+    public static string DescribeUpstream(System.Net.HttpStatusCode status, string? upstream) => (int)status switch
+    {
+        401 or 403 => "API 키가 틀렸거나 권한이 없어요. ~/.config/YSFourcut/openai.env의 키를 확인하세요.",
+        429 => "요청이 너무 많거나 크레딧이 부족해요. 잠시 뒤 다시 하거나 OpenAI 결제·한도를 확인하세요.",
+        _ when upstream is null => "응답을 해석하지 못했어요.",
+        400 when upstream.Contains("safety", StringComparison.OrdinalIgnoreCase) || upstream.Contains("moderation", StringComparison.OrdinalIgnoreCase)
+            => "이 사진은 안전 정책으로 변환이 거절됐어요. 원본 사진으로 출력하세요.",
+        _ => SecretPattern().Replace(upstream, "sk-…"),
+    };
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"sk-[A-Za-z0-9*_\-]+")]
+    private static partial System.Text.RegularExpressions.Regex SecretPattern();
 
     private static void WriteJson<T>(string path, T value)
     {
