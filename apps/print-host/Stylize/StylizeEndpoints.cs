@@ -56,14 +56,18 @@ public static class StylizeEndpoints
     // 1MB 요청 상한 안에서 base64 사진 한 장(약 700KB)까지 받는다.
     private const int MaxPhotoBytes = 700 * 1024;
 
+    private static readonly string[] CustomerStyles = ["mascot"];
+
     public static void MapStylizeEndpoints(this IEndpointRouteBuilder app)
     {
         // 손님 화면(웹 부스·토스 프론트)이 고를 수 있는 그림체 목록과 켜짐 여부.
+        // 지금은 말랑 마스코트만 손님에게 연다(사용자 결정). 나머지는 관리자 실험실·복구에서만 쓴다.
+        // ponytail: 고정 목록. 그림체마다 켜고 끄는 관리자 토글이 필요해지면 StylizeSettings로 옮긴다.
         app.MapGet("/api/stylize", (StylizeService service) => Results.Ok(new StylizeInfoResponse(
             ApiSchema.Version,
             service.Settings.Enabled,
             service.Settings.Enabled && service.KeyPresent,
-            [.. StylizeService.Presets.Select(p => new StyleView(p.Id, p.Name, p.Summary))]))).RequireLocalSession();
+            [.. StylizeService.Presets.Where(p => CustomerStyles.Contains(p.Id)).Select(p => new StyleView(p.Id, p.Name, p.Summary))]))).RequireLocalSession();
 
         app.MapPost("/api/stylize", async (StylizeRequest? request, StylizeService service, HttpContext context, ImageArchive archive, FlowStore flows, CancellationToken ct) =>
         {

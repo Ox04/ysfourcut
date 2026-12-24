@@ -139,7 +139,7 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setClipChildren(false);
-        col.setPadding(dp(20), dp(30), dp(20), dp(24));
+        col.setPadding(dp(20), dp(22), dp(20), dp(20));
         homeWrap.addView(col, match());
 
         dateLabel = text("", 13, Ios.LABEL2, Ui.semibold);
@@ -147,7 +147,7 @@ public class MainActivity extends Activity {
 
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        titleRow.setPadding(0, dp(4), 0, dp(18));
+        titleRow.setPadding(0, dp(2), 0, dp(12));
         TextView title = text("포토부스", 34, Ios.LABEL, Ui.bold);
         title.setLetterSpacing(-0.01f);
         title.setOnClickListener(v -> onAdminTap());
@@ -171,7 +171,7 @@ public class MainActivity extends Activity {
         stage = new FrameLayout(this);
         stage.setClipChildren(false);
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        sl.topMargin = dp(18);
+        sl.topMargin = dp(12);
         col.addView(stage, sl);
 
         errorLabel = text("", 14, Ios.RED, Ui.medium);
@@ -325,12 +325,14 @@ public class MainActivity extends Activity {
     private View startPage() {
         LinearLayout page = page();
 
-        FrameLayout hero = new FrameLayout(this);
+        // 위에서 아래로 쌓는다: 머리글 → 셔터(남는 공간만큼, 화면 밀도가 달라도 글자와 겹치지 않게) → 제목
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[]{0xFFFF375F, 0xFFFF6B3D, 0xFFFF9F0A});
         g.setCornerRadius(dp(22));
         hero.setBackground(g);
-        hero.setPadding(dp(24), dp(22), dp(24), dp(24));
+        hero.setPadding(dp(22), dp(18), dp(22), dp(20));
 
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
@@ -338,21 +340,19 @@ public class MainActivity extends Activity {
         TextView ht = text("노트북 카메라로 찍어요", 15, 0xE6FFFFFF, Ui.semibold);
         ht.setPadding(dp(6), 0, 0, 0);
         head.addView(ht);
-        hero.addView(head, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
+        hero.addView(head);
 
-        hero.addView(new ShutterView(this), new FrameLayout.LayoutParams(dp(150), dp(150), Gravity.CENTER));
+        LinearLayout.LayoutParams shl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        shl.topMargin = dp(10);
+        shl.bottomMargin = dp(10);
+        hero.addView(new ShutterView(this), shl);
 
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.VERTICAL);
-        TextView big = text("네 컷 촬영 시작", 30, Color.WHITE, Ui.bold);
+        TextView big = text("네 컷 촬영 시작", 28, Color.WHITE, Ui.bold);
         big.setLetterSpacing(-0.01f);
-        bottom.addView(big);
-        TextView sub = text("", 16, 0xD9FFFFFF, Ui.medium);
+        hero.addView(big);
+        TextView sub = text("", 15, 0xD9FFFFFF, Ui.medium);
         sub.setPadding(0, dp(6), 0, 0);
-        bottom.addView(sub);
-        hero.addView(bottom, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START));
+        hero.addView(sub);
         pressable(hero, () -> send("start", null));
         page.addView(hero, weight());
 
@@ -482,7 +482,7 @@ public class MainActivity extends Activity {
                 Ui.pressable(tile, 0.96f, () -> { if (tile.isEnabled()) send("style", id); });
                 if (i % 2 == 0) {
                     row = new LinearLayout(this);
-                    LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(76));
+                    LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64));
                     if (i > 0) rp.topMargin = dp(12);
                     grid.addView(row, rp);
                 }
@@ -1389,7 +1389,8 @@ public class MainActivity extends Activity {
 
         @Override
         protected void onDraw(Canvas c) {
-            float w = getWidth(), cx = w / 2f, cy = getHeight() / 2f;
+            // 받은 칸 안에서 가장 큰 원(최대 150dp)
+            float w = Math.min(Math.min(getWidth(), getHeight()), dp(150)), cx = getWidth() / 2f, cy = getHeight() / 2f;
             float t = (SystemClock.uptimeMillis() - start) / 1000f;
             float breathe = 1f + 0.035f * (float) Math.sin(t * 2.4);
             p.setStyle(Paint.Style.STROKE);

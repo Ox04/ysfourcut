@@ -17,7 +17,10 @@ public sealed class StylizeApiTests
 
         var info = await PrintHostFactory.ReadJsonAsync(await client.GetAsync("/api/stylize"));
         Assert.False(info.GetProperty("enabled").GetBoolean());
-        Assert.Equal(5, info.GetProperty("styles").GetArrayLength());
+        // 손님에게는 말랑 마스코트만 보인다.
+        var styles = info.GetProperty("styles");
+        Assert.Equal(1, styles.GetArrayLength());
+        Assert.Equal("mascot", styles[0].GetProperty("id").GetString());
 
         var off = await client.PostAsync("/api/stylize", PrintHostFactory.JsonBody(Request()));
         Assert.Equal(HttpStatusCode.Conflict, off.StatusCode);
