@@ -24,7 +24,8 @@ import { isIdleArmed, useIdleTimeout, resolveIdleTimeoutMs } from './useIdleTime
 import { usePrinterProfile } from './usePrinterProfile';
 import { useVirtualFault } from './useVirtualFault';
 
-import type { DeviceReadiness, EditSettings, ResultView } from './types';
+import type { DeviceReadiness, EditSettings, ResultView, ShareView } from './types';
+import { originalsJpegBase64, urlToBase64 } from '../compose/shareImages';
 
 // 시작 → 카메라 → 4컷 → 편집 → 가상 출력 → 결과 → 다음 촬영을 한 화면 흐름으로 잇는다.
 // 출력은 09번이 만든 최종 비트맵 하나를 그대로 보내며 제출 시점에 다시 합성하지 않는다.
@@ -234,12 +235,31 @@ export function BoothFlow({
     download(strip.composition.previewUrl, `ysfourcut-${sessionDate}.png`);
   }, [download, strip.composition, sessionDate]);
 
-  /** 결과 화면 저장. 서버가 만든 실물 느낌 PNG를 사용자가 눌렀을 때만 내려받는다. */
-  const onSaveResult = useCallback(() => {
-    const url = print.state.images.appearance;
-    if (!url) return;
-    download(url, `ysfourcut-${sessionDate}-receipt.png`);
-  }, [download, print.state.images.appearance, sessionDate]);
+  /**
+   * 사진 저장(QR). 손님이 눌렀을 때만 흑백 AI 그림(인쇄와 같은 합성)과 원본 컬러 사진을 R2에 올리고
+   * 24시간짜리 링크 두 개를 QR로 띄운다.
+   */
+  const [share, setShare] = useState<ShareView>({ status: 'idle' });
+  const onShare = useCallback(async () => {
+    const composition = strip.composition;
+    if (!composition || share.status === 'working' || share.status === 'ready') return;
+    setShare({ status: 'working' });
+    try {
+      const art = await urlToBase64(composition.previewUrl);
+      const [artLink, photoLink] = await Promise.all([
+        api.share('art', art.contentType, art.dataBase64),
+        originalsJpegBase64(shotUrls.filter((url): url is string => url !== null)).then((data) =>
+          api.share('photo', 'image/jpeg', data),
+        ),
+      ]);
+      setShare({ status: 'ready', artUrl: artLink.url, photoUrl: photoLink.url });
+      flowReport(flowId, { step: 'print', status: 'ok', message: '사진 저장 QR 만듦' });
+    } catch (e) {
+      const message = e instanceof ApiError ? describeError(e.detail) : '사진을 올리지 못했어요. 인터넷 연결을 확인해 주세요.';
+      setShare({ status: 'error', message });
+      opsLog('warn', 'share', `사진 저장 실패: ${message}`);
+    }
+  }, [strip.composition, share.status, shotUrls, flowId]);
 
   /**
    * 출력 클릭. 이 시점에 비트맵·프로필 revision·UUID를 고정한다.
@@ -312,6 +332,7 @@ export function BoothFlow({
     setCleanup({ status: 'running', message: null });
     setReprintArmed(false);
     setCopiesLeft(0);
+    setShare({ status: 'idle' });
 
     // ① 화면·브라우저부터 비운다. 원본 blob URL, 합성 결과, 서버 PNG Blob URL 모두.
     capture.cancel();
@@ -493,6 +514,7 @@ export function BoothFlow({
       printReady,
       printing: print.isPrinting || copiesLeft > 0,
       copiesLeft,
+      share: share.status,
       result: step === 'result' ? result.state : null,
       message: step === 'result' ? (result.failureMessage ?? null) : (previewMessage ?? null),
       styles: artInfo?.ready ? artInfo.styles.map(({ id, name }) => ({ id, name })) : [],
@@ -524,6 +546,7 @@ export function BoothFlow({
           submitPrint();
         }
       },
+      share: () => step === 'result' && void onShare(),
       home: () => {
         if (step === 'capture') capture.cancel();
         else if (step === 'edit' || step === 'result') void endSession();
@@ -674,7 +697,8 @@ export function BoothFlow({
           result={result}
           busy={print.isPrinting || cleanup.status === 'running'}
           notice={resultNotice}
-          onSave={onSaveResult}
+          share={share}
+          onShare={() => void onShare()}
           onReprint={onReprint}
           onNextSession={() => void endSession()}
         />

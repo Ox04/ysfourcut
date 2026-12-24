@@ -174,6 +174,13 @@ export const api = {
       signal,
     }),
 
+  /** 사진 저장: R2에 올리고 24시간짜리 링크를 받는다. */
+  share: (kind: 'art' | 'photo', contentType: 'image/png' | 'image/jpeg', dataBase64: string) =>
+    request<{ url: string; expiresAt: string }>('/api/share', {
+      method: 'POST',
+      body: JSON.stringify({ schemaVersion: SCHEMA_VERSION, kind, contentType, dataBase64 }),
+    }),
+
   flowReport: (flowId: string, report: FlowReport) =>
     request<void>(`/api/flows/${encodeURIComponent(flowId)}/report`, {
       method: 'POST',

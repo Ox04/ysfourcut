@@ -973,6 +973,42 @@
   color: var(--ink-soft);
 }
 
+/* 사진 저장 QR: 두 개를 양옆으로 */
+.result__share {
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-3);
+}
+
+.result__qrs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-6);
+}
+
+.result__qr {
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-4);
+  background: var(--paper-raised);
+  border-radius: 16px;
+}
+
+.result__qr img,
+.result__qr-empty {
+  width: 220px;
+  height: 220px;
+  image-rendering: pixelated;
+}
+
+.result__qr figcaption {
+  font-weight: 700;
+  color: var(--ink);
+}
+
 /* ── 개발 미리보기 드라이버 (제품 화면 아님) ───────────────────────────── */
 
 .booth-preview__bar {

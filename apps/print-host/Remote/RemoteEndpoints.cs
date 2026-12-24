@@ -19,7 +19,7 @@ public sealed record RemoteStateResponse(bool BoothOnline, DateTimeOffset? Updat
 
 public sealed class RemoteHub(TimeProvider clock, Ops.OpsLog ops)
 {
-    public static readonly string[] Commands = ["start", "demo", "print", "retake", "home", "style"];
+    public static readonly string[] Commands = ["start", "demo", "print", "retake", "home", "style", "share"];
     private const int MaxCommands = 50;
     private const int MaxStateBytes = 8 * 1024;
     private static readonly TimeSpan OnlineWindow = TimeSpan.FromSeconds(5);
