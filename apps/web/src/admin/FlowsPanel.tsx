@@ -334,8 +334,11 @@ function Recompose({
     .sort((a, b) => a - b);
   const cutCount = settings?.cutCount ?? (cutNumbers.length >= 4 ? 4 : 1);
   const used = Array.from({ length: cutCount }, (_, i) => flow.cuts[i + 1]);
-  const aiReady = used.every((c) => c?.aiStatus === 'ok' && c.aiOut);
+  const hasAi = (c: FlowCut | undefined) => Boolean(c?.aiStatus === 'ok' && c.aiOut);
   const photosReady = used.every((c) => c?.photo);
+  // AI 그림이 한 컷이라도 있으면 고를 수 있다. 없는 컷은 원본 사진으로 채운다.
+  const aiMissing = used.filter((c) => !hasAi(c)).length;
+  const aiReady = aiMissing < used.length && used.every((c) => hasAi(c) || c?.photo);
   const [useAi, setUseAi] = useState<boolean>(Boolean(settings?.artStyle) && aiReady);
   const [result, setResult] = useState<Recomposed | null>(null);
   const [busy, setBusy] = useState(false);
@@ -352,7 +355,7 @@ function Recompose({
     const urls: string[] = [];
     const worker = new PhotoWorkerClient();
     try {
-      for (const c of used) urls.push(await fetchArchiveUrl(...pick(c, useAi)));
+      for (const c of used) urls.push(await fetchArchiveUrl(...pick(c, useAi && hasAi(c))));
       const s = settings ?? fallbackSettings(cutCount);
       const strip = await composeStrip(
         {
@@ -420,7 +423,8 @@ function Recompose({
       <div className="admin__row">
         <label>
           <input type="radio" checked={useAi} disabled={!aiReady} onChange={() => setUseAi(true)} /> AI 그림으로
-          {!aiReady && ' (모든 컷 AI가 있어야 해요)'}
+          {!aiReady && ' (AI 그림이 한 컷도 없어요)'}
+          {aiReady && aiMissing > 0 && ` (${aiMissing}컷은 원본 사진으로)`}
         </label>
         <label>
           <input type="radio" checked={!useAi} disabled={!photosReady} onChange={() => setUseAi(false)} /> 원본 사진으로
