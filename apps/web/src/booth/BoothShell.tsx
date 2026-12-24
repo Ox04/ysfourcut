@@ -28,7 +28,7 @@ export function BoothShell({
   return (
     <div className="booth">
       <header className="booth__header">
-        <span className="booth__logo">YS Fourcut</span>
+        <span className="booth__logo">ESC 한어울제</span>
 
         <ol className="booth__steps" aria-label="진행 단계">
           {STEPS.map((item) => (
@@ -62,7 +62,7 @@ export function BoothShell({
 
       <main className="booth__main">
         {step !== 'start' && (
-          <h1 className="sr-only">{STEPS.find((item) => item.id === step)?.label} — YS Fourcut</h1>
+          <h1 className="sr-only">{STEPS.find((item) => item.id === step)?.label} — ESC 한어울제</h1>
         )}
         {children}
       </main>

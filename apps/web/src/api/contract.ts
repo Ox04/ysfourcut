@@ -521,6 +521,8 @@ export type RemoteBoothState = {
   demo: boolean;
   printReady: boolean;
   printing: boolean;
+  /** 리모컨에서 여러 장을 골랐을 때 아직 남은 장 수. */
+  copiesLeft: number;
   result: string | null;
   message: string | null;
   styles: { id: string; name: string }[];

@@ -26,7 +26,7 @@ import { PhotoWorkerClient } from './photoWorkerClient';
 import { renderStripTextMasks } from './textLayer';
 
 /** 머리말은 고정 문구다. 사용자 문구는 하단에만 들어간다. */
-export const STRIP_TITLE = 'YS FOURCUT';
+export const STRIP_TITLE = 'ESC 한어울제';
 
 export type StripComposeRequest = {
   revision: number;
