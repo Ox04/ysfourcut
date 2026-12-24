@@ -94,6 +94,9 @@ export function BoothFlow({
   const [sessionDate, setSessionDate] = useState(localDateString);
   const [cleanup, setCleanup] = useState<CleanupState>({ status: 'idle', message: null });
   const [reprintArmed, setReprintArmed] = useState(false);
+  // 리모컨에서 고른 장수 중 아직 안 뽑은 장. 한 장이 끝나면(rendered) 새 작업 번호로 다음 장을 접수한다.
+  // 실패하면 남은 장을 버린다(자동 재출력 금지).
+  const [copiesLeft, setCopiesLeft] = useState(0);
   // 데모 촬영이면 첫 칸 사진 한 장만 인쇄한다. 일반 촬영·전체 다시 찍기에서 해제한다.
   const [demoShot, setDemoShot] = useState(false);
 
@@ -288,6 +291,17 @@ export function BoothFlow({
     submitPrint();
   }, [printPhase, reprintArmed, submitPrint]);
 
+  // 한 장이 끝난(rendered) 순간에 다음 장을 접수한다. 접수하면 phase가 바로 바뀌어 같은 장을 두 번 보내지 않는다.
+  useEffect(() => {
+    if (copiesLeft <= 0) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 출력 작업 상태(외부)에 맞춰 남은 장을 줄인다.
+    if (printPhase === 'failed') setCopiesLeft(0);
+    else if (printPhase === 'rendered') {
+      setCopiesLeft((n) => n - 1);
+      submitPrint();
+    }
+  }, [printPhase, copiesLeft, submitPrint]);
+
   /**
    * 다음 촬영·유휴 정리. 서버 결과 정리와 브라우저 원본·합성·Blob URL 정리를 함께 한다.
    * 정리에 실패하면 화면 사진부터 지우되 다음 사용자를 시작하지 않는다.
@@ -297,6 +311,7 @@ export function BoothFlow({
 
     setCleanup({ status: 'running', message: null });
     setReprintArmed(false);
+    setCopiesLeft(0);
 
     // ① 화면·브라우저부터 비운다. 원본 blob URL, 합성 결과, 서버 PNG Blob URL 모두.
     capture.cancel();
@@ -476,7 +491,8 @@ export function BoothFlow({
       countdown: capture.state.status === 'countdown' ? capture.state.secondsLeft : null,
       demo: demoShot,
       printReady,
-      printing: print.isPrinting,
+      printing: print.isPrinting || copiesLeft > 0,
+      copiesLeft,
       result: step === 'result' ? result.state : null,
       message: step === 'result' ? (result.failureMessage ?? null) : (previewMessage ?? null),
       styles: artInfo?.ready ? artInfo.styles.map(({ id, name }) => ({ id, name })) : [],
@@ -497,9 +513,16 @@ export function BoothFlow({
         setDemoShot(false);
         capture.retakeAll();
       },
-      print: () => {
-        if (step === 'edit' && printReady) submitPrint();
-        else if (step === 'result' && !print.isPrinting) onReprint();
+      // arg: 장수(1~3). 없으면 한 장.
+      print: (arg) => {
+        const copies = Math.min(3, Math.max(1, Number(arg) || 1));
+        if (step === 'edit' && printReady) {
+          setCopiesLeft(copies - 1);
+          submitPrint();
+        } else if (step === 'result' && !print.isPrinting) {
+          setCopiesLeft(copies - 1);
+          submitPrint();
+        }
       },
       home: () => {
         if (step === 'capture') capture.cancel();

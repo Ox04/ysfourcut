@@ -356,42 +356,23 @@ public class MainActivity extends Activity {
         pressable(hero, () -> send("start", null));
         page.addView(hero, weight());
 
-        // 진행 안내: 누르면 무엇이 일어나는지 세 줄로
-        TextView h = sectionHeader("이렇게 진행돼요");
-        h.setPadding(dp(16), dp(18), dp(16), dp(8));
-        page.addView(h);
-        LinearLayout info = group();
-        info.addView(infoRow(Ui.G_CAMERA, ACCENT, "카운트다운에 맞춰 네 컷 찰칵"));
-        info.addView(separator(dp(62)));
-        LinearLayout artRow = infoRow(Ui.G_SPARKLE, Ios.PURPLE, "");
-        TextView artLabel = (TextView) artRow.getChildAt(2);
-        info.addView(artRow);
-        info.addView(separator(dp(62)));
-        info.addView(infoRow(Ui.G_PRINTER, Ios.GREEN, "영수증으로 바로 출력"));
-        page.addView(info);
-
-        TextView demo = button("한 장만 찍기", Ios.BLUE, Ios.CARD, () -> send("demo", null));
-        page.addView(demo, buttonLp(dp(14)));
-
+        // 시작 화면은 버튼 하나. 그림체·출력은 다음 단계에서 고른다.
+        copies = 1;
         updater = s -> {
             boolean ready = s.optBoolean("cameraReady");
-            sub.setText(ready ? "카메라를 보고 눌러 주세요" : "노트북 카메라를 켜는 중이에요…");
             String art = styleName(s, MASCOT);
-            artLabel.setText(art != null ? art + josa(art) + " 자동 변환" : "흑백 사진 그대로 인쇄");
+            sub.setText(!ready ? "노트북 카메라를 켜는 중이에요…"
+                    : art != null ? "찍고 나면 " + art + josa(art) + " 바꿔 드려요" : "카메라를 보고 눌러 주세요");
             enable(hero, ready);
-            enable(demo, ready);
         };
         return page;
     }
 
-    private LinearLayout infoRow(int glyph, int color, String label) {
-        LinearLayout r = listRow(settingsIcon(glyph, color), label, null);
-        r.setMinimumHeight(dp(56));
-        return r;
-    }
-
     /** 촬영이 끝나면 부스가 자동으로 고르는 그림체(BoothFlow DEFAULT_ART_STYLE과 같다) */
     static final String MASCOT = "mascot";
+
+    /** 편집 화면에서 고른 출력 장수(1~3). 시작 화면으로 돌아가면 1로. */
+    private int copies = 1;
 
     private static String styleName(JSONObject s, String id) {
         JSONArray a = s.optJSONArray("styles");
@@ -498,8 +479,34 @@ public class MainActivity extends Activity {
             page.addView(grid);
         }
 
-        TextView print = button("출력하기", Color.WHITE, Ios.BLUE, () -> send("print", null));
-        page.addView(print, buttonLp(dp(14)));
+        // 장수: − / + 로 1~3장. 부스가 한 장씩 이어서 뽑는다.
+        LinearLayout copiesRow = new LinearLayout(this);
+        copiesRow.setGravity(Gravity.CENTER_VERTICAL);
+        copiesRow.setBackground(fill(Ios.CARD, 16));
+        copiesRow.setPadding(dp(18), 0, dp(8), 0);
+        copiesRow.addView(text("장수", 18, Ios.LABEL, Ui.semibold),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView count = text(copies + "장", 20, Ios.LABEL, Ui.bold);
+        count.setGravity(Gravity.CENTER);
+        TextView minus = button("−", Ios.BLUE, Ios.FILL, null);
+        TextView plus = button("+", Ios.BLUE, Ios.FILL, null);
+        minus.setTextSize(24);
+        plus.setTextSize(24);
+        Runnable paint = () -> {
+            count.setText(copies + "장");
+            enable(minus, copies > 1);
+            enable(plus, copies < 3);
+        };
+        pressable(minus, () -> { if (copies > 1) copies--; paint.run(); });
+        pressable(plus, () -> { if (copies < 3) copies++; paint.run(); });
+        copiesRow.addView(minus, new LinearLayout.LayoutParams(dp(52), dp(44)));
+        copiesRow.addView(count, new LinearLayout.LayoutParams(dp(64), ViewGroup.LayoutParams.WRAP_CONTENT));
+        copiesRow.addView(plus, new LinearLayout.LayoutParams(dp(52), dp(44)));
+        paint.run();
+        page.addView(copiesRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60)) {{ topMargin = dp(14); }});
+
+        TextView print = button("출력하기", Color.WHITE, Ios.BLUE, () -> send("print", String.valueOf(copies)));
+        page.addView(print, buttonLp(dp(10)));
         LinearLayout pair = new LinearLayout(this);
         pair.addView(button("다시 찍기", Ios.BLUE, Ios.CARD, () -> send("retake", null)),
                 new LinearLayout.LayoutParams(0, dp(60), 1f));
@@ -604,6 +611,8 @@ public class MainActivity extends Activity {
             badge.setMode(done ? ArtLoader.DONE : failed ? ArtLoader.TROUBLE : ArtLoader.WORKING);
             title.setText(resultText(result));
             String msg = str(s, "message");
+            int left = s.optInt("copiesLeft", 0);
+            if (msg == null && left > 0) msg = "남은 " + left + "장도 이어서 뽑고 있어요";
             sub.setText(msg == null ? "" : msg);
             sub.setVisibility(msg == null ? View.GONE : View.VISIBLE);
             enable(home, !printing);

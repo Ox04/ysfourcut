@@ -75,7 +75,7 @@ export function AdminPanel({ orientation, bleed }: { orientation: StripOrientati
   if (!status) {
     return (
       <main className="admin">
-        <h1 className="admin__title">YS Fourcut 관리자</h1>
+        <h1 className="admin__title">ESC 한어울제 관리자</h1>
         <p role="status">{error ?? '호스트 상태를 읽는 중…'}</p>
       </main>
     );
@@ -85,7 +85,7 @@ export function AdminPanel({ orientation, bleed }: { orientation: StripOrientati
   return (
     <main className="admin">
       <header className="admin__header">
-        <h1 className="admin__title">YS Fourcut 관리자</h1>
+        <h1 className="admin__title">ESC 한어울제 관리자</h1>
         <a className="btn btn--quiet" href="#">
           손님 화면으로
         </a>

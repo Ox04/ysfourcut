@@ -262,7 +262,7 @@ export default function App() {
 
   return (
     <main className="gate">
-      <TicketPanel className="gate__panel" perforated title="YS Fourcut">
+      <TicketPanel className="gate__panel" perforated title="ESC 한어울제">
         {notice && <p role="status">{notice}</p>}
 
         {state.kind === 'loading' && <p>로컬 프로그램 상태를 확인하는 중…</p>}

@@ -27,7 +27,7 @@ export function PrinterWindow() {
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
-    document.title = 'YS Fourcut 프린터';
+    document.title = 'ESC 한어울제 프린터';
     let seen: number | null = null; // 창을 연 순간 이전 출력은 다시 내지 않는다.
     let stopped = false;
     let running = false; // 앞 요청이 안 끝났으면 겹쳐 묻지 않는다.
