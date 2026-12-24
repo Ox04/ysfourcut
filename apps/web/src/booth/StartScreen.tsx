@@ -20,7 +20,7 @@ export function StartScreen({
           <br />
           영수증으로 뽑아요
         </h1>
-        <p className="start__hint">4컷 · 컷마다 3초 카운트다운 · 약 1분</p>
+        <p className="start__hint">4컷 · 컷마다 5초 카운트다운 · 약 1분</p>
 
         <Button variant="primary" size="lg" className="start__cta" onClick={onStart}>
           촬영 시작
