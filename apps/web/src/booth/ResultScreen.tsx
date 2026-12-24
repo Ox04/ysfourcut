@@ -1,7 +1,26 @@
+import { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import { Button } from '../ui/Button';
 import { StatusBadge } from '../ui/parts';
 import { ReceiptViewer } from './ReceiptViewer';
-import type { ResultView } from './types';
+import type { ResultView, ShareView } from './types';
+
+function Qr({ url, label }: { url: string; label: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void QRCode.toDataURL(url, { width: 360, margin: 1, errorCorrectionLevel: 'M' }).then((data) => live && setSrc(data));
+    return () => {
+      live = false;
+    };
+  }, [url]);
+  return (
+    <figure className="result__qr">
+      {src ? <img src={src} alt={`${label} 받는 QR`} /> : <div className="result__qr-empty" />}
+      <figcaption>{label}</figcaption>
+    </figure>
+  );
+}
 
 /**
  * 결과 화면. 서버가 만든 PNG가 도착하기 전에는 어떤 성공 표현도 하지 않는다.
@@ -11,7 +30,8 @@ export function ResultScreen({
   result,
   busy = false,
   notice,
-  onSave,
+  share,
+  onShare,
   onReprint,
   onNextSession,
 }: {
@@ -20,8 +40,10 @@ export function ResultScreen({
   busy?: boolean;
   /** 중복 출력 안내·정리 결과 등 한 줄 알림 */
   notice?: string | null;
-  /** 사용자가 눌렀을 때만 PNG를 파일로 저장한다 */
-  onSave: () => void;
+  /** 사진 저장(QR) 상태 */
+  share: ShareView;
+  /** 사용자가 눌렀을 때만 사진을 올리고 QR을 띄운다 */
+  onShare: () => void;
   /** 중복 안내 후 새 작업 번호로 접수하는 명시적 재출력 */
   onReprint: () => void;
   onNextSession: () => void;
@@ -85,9 +107,11 @@ export function ResultScreen({
       <div className="result__actions">
         {rendered && (
           <>
-            <Button variant="secondary" disabled={busy} onClick={onSave}>
-              PNG 저장
-            </Button>
+            {share.status !== 'ready' && (
+              <Button variant="secondary" disabled={busy || share.status === 'working'} onClick={onShare}>
+                {share.status === 'working' ? '사진 올리는 중…' : '사진 저장'}
+              </Button>
+            )}
             <Button variant="secondary" disabled={busy} onClick={onReprint}>
               다시 출력
             </Button>
@@ -107,6 +131,20 @@ export function ResultScreen({
           다음 촬영
         </Button>
       </div>
+      {share.status === 'ready' && (
+        <div className="result__share" role="status">
+          <div className="result__qrs">
+            <Qr url={share.artUrl} label="AI 그림 (흑백)" />
+            <Qr url={share.photoUrl} label="원본 사진" />
+          </div>
+          <p className="result__lock-hint">휴대폰 카메라로 찍으면 사진을 받을 수 있어요. 링크는 24시간 뒤에 사라져요.</p>
+        </div>
+      )}
+      {share.status === 'error' && (
+        <p className="result__lock-hint" role="alert">
+          {share.message}
+        </p>
+      )}
       {notice && (
         <p className="result__lock-hint" role="status">
           {notice}

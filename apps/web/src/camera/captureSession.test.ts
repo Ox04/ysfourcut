@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  COUNTDOWN_SECONDS,
   CUT_COUNT,
   acceptFrame,
   cancelSession,
@@ -21,7 +22,7 @@ import {
 function runCountdown(state: CaptureState): { state: CaptureState; effects: CaptureEffect[] } {
   let current = state;
   let effects: CaptureEffect[] = [];
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < COUNTDOWN_SECONDS; i += 1) {
     const result = tick(current);
     current = result.state;
     effects = result.effects;
@@ -52,18 +53,18 @@ function shoot(state: CaptureState, url: string): CaptureResult {
 }
 
 describe('네 컷 촬영', () => {
-  it('컷마다 3초 카운트다운을 거쳐 정확히 네 슬롯을 채운다', () => {
+  it('컷마다 COUNTDOWN_SECONDS 카운트다운을 거쳐 정확히 네 슬롯을 채운다', () => {
     let state = startSession(createCaptureState()).state;
     expect(state.status).toBe('countdown');
-    expect(state.secondsLeft).toBe(3);
+    expect(state.secondsLeft).toBe(COUNTDOWN_SECONDS);
     expect(state.targetCut).toBe(1);
 
     for (let cut = 1; cut <= CUT_COUNT; cut += 1) {
       expect(state.targetCut).toBe(cut);
-      expect(state.secondsLeft).toBe(3);
+      expect(state.secondsLeft).toBe(COUNTDOWN_SECONDS);
 
       const first = tick(state);
-      expect(first.state.secondsLeft).toBe(2);
+      expect(first.state.secondsLeft).toBe(COUNTDOWN_SECONDS - 1);
       expect(first.effects).toHaveLength(0);
 
       state = shoot(state, `blob:cut-${cut}`).state;

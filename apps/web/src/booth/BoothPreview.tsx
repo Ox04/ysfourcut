@@ -234,7 +234,8 @@ export function BoothPreview({ profile }: { profile: PrinterProfileView }) {
         {scene === 'printing' && (
           <ResultScreen
             result={{ state: 'rendering', images: {}, layout: null }}
-            onSave={noop}
+            share={{ status: 'idle' }}
+            onShare={noop}
             onReprint={noop}
             onNextSession={noop}
           />
@@ -242,7 +243,7 @@ export function BoothPreview({ profile }: { profile: PrinterProfileView }) {
 
         {scene === 'result-real' &&
           (realResult ? (
-            <ResultScreen result={realResult} onSave={noop} onReprint={noop} onNextSession={noop} />
+            <ResultScreen result={realResult} share={{ status: 'idle' }} onShare={noop} onReprint={noop} onNextSession={noop} />
           ) : (
             <p className="booth-preview__empty" role="status">
               위의 “실제 서버 PNG 불러오기”를 누르면 진짜 서버 결과로 이 화면을 채워요. 가짜 성공
@@ -258,7 +259,8 @@ export function BoothPreview({ profile }: { profile: PrinterProfileView }) {
               layout: null,
               failureMessage: LONG_FAILURE_SAMPLE,
             }}
-            onSave={noop}
+            share={{ status: 'idle' }}
+            onShare={noop}
             onReprint={noop}
             onNextSession={noop}
           />

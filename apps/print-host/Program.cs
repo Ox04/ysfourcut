@@ -127,6 +127,11 @@ builder.Services.AddSingleton(sp => new StylizeService(
     sp.GetRequiredService<ILogger<StylizeService>>(),
     sp.GetRequiredService<YsFourcut.Host.Ops.OpsLog>()));
 
+// 사진 저장 QR: Cloudflare R2(키는 환경변수 R2_*에서만).
+builder.Services.AddSingleton(sp => new YsFourcut.Host.Share.R2Share(
+    new HttpClient { Timeout = TimeSpan.FromSeconds(30) },
+    sp.GetRequiredService<YsFourcut.Host.Ops.OpsLog>()));
+
 // 95번: 운영 로그(메모리 1000건 + state/ops-log.jsonl). 사진·키는 넣지 않는다.
 builder.Services.AddSingleton(sp => new YsFourcut.Host.Ops.OpsLog(
     AppDirectories.ResolveStateDirectory(sp.GetRequiredService<IConfiguration>()),
@@ -172,6 +177,7 @@ app.MapPrinterEndpoints();
 app.MapPrintJobEndpoints();
 app.MapStylizeEndpoints();
 app.MapRemoteEndpoints();
+YsFourcut.Host.Share.ShareEndpoints.MapShareEndpoints(app);
 app.MapOpsEndpoints();
 
 app.Logger.LogInformation(

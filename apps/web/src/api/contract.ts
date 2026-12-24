@@ -505,7 +505,7 @@ export type AdminFlowView = {
 export type ArchiveFile = { name: string; bytes: number; at: string };
 
 // 94번 리모컨
-export type RemoteCommandName = 'start' | 'demo' | 'print' | 'retake' | 'home' | 'style';
+export type RemoteCommandName = 'start' | 'demo' | 'print' | 'retake' | 'home' | 'style' | 'share';
 
 export type RemoteCommand = { seq: number; command: RemoteCommandName; arg: string | null; at: string };
 
@@ -523,6 +523,8 @@ export type RemoteBoothState = {
   printing: boolean;
   /** 리모컨에서 여러 장을 골랐을 때 아직 남은 장 수. */
   copiesLeft: number;
+  /** 사진 저장(QR) 상태 */
+  share: 'idle' | 'working' | 'ready' | 'error';
   result: string | null;
   message: string | null;
   styles: { id: string; name: string }[];

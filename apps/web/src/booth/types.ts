@@ -46,6 +46,12 @@ export type DeviceReadiness = {
  * **전제조건**: `state === 'rendered'`로 넘기려면 세 이미지의 blob URL을 모두 받은 뒤여야 한다.
  * 아티팩트 조회에 실패하면 rendered 대신 실패/재시도 상태로 넘긴다(10번 연결 규칙).
  */
+/** 사진 저장(QR) 상태. 링크는 24시간짜리 R2 서명 URL. */
+export type ShareView =
+  | { status: 'idle' | 'working' }
+  | { status: 'ready'; artUrl: string; photoUrl: string }
+  | { status: 'error'; message: string };
+
 export type ResultView = {
   state: PrintJobState;
   /** 서버가 만든 PNG의 blob URL. rendered 전에는 비어 있다. */

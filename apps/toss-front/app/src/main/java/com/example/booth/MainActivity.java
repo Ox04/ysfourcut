@@ -600,8 +600,15 @@ public class MainActivity extends Activity {
 
         TextView home = button("처음으로", Color.WHITE, Ios.BLUE, () -> send("home", null));
         page.addView(home, buttonLp(dp(14)));
+        // 사진 저장: 부스 화면에 QR 두 개(흑백 AI 그림·원본 사진)가 뜬다.
+        TextView save = button("사진 저장 (QR)", Ios.BLUE, Ios.CARD, () -> send("share", null));
+        LinearLayout pair = new LinearLayout(this);
+        pair.addView(save, new LinearLayout.LayoutParams(0, dp(60), 1f));
         TextView again = button("", Ios.BLUE, Ios.CARD, () -> send("print", null));
-        page.addView(again, buttonLp(dp(12)));
+        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(0, dp(60), 1f);
+        al.leftMargin = dp(12);
+        pair.addView(again, al);
+        page.addView(pair, buttonLp(dp(12)));
 
         updater = s -> {
             String result = str(s, "result");
@@ -619,6 +626,11 @@ public class MainActivity extends Activity {
             again.setText(failed ? "다시 출력" : "한 장 더");
             again.setVisibility(done || failed ? View.VISIBLE : View.INVISIBLE);
             enable(again, !printing);
+            String share = s.optString("share", "idle");
+            save.setText("working".equals(share) ? "올리는 중…" : "ready".equals(share) ? "부스 화면 QR을 찍어요"
+                    : "error".equals(share) ? "사진 저장 다시" : "사진 저장 (QR)");
+            save.setVisibility(done ? View.VISIBLE : View.INVISIBLE);
+            enable(save, !"working".equals(share) && !"ready".equals(share));
         };
         return page;
     }

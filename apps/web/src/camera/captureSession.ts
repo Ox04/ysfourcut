@@ -3,7 +3,7 @@
 // 원본 이미지 URL은 브라우저 메모리 전용이며 이 모듈은 저장·전송을 하지 않는다.
 
 export const CUT_COUNT = 4;
-export const COUNTDOWN_SECONDS = 3;
+export const COUNTDOWN_SECONDS = 5;
 
 export type CaptureStatus =
   /** 촬영 전 */
