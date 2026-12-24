@@ -336,9 +336,9 @@ function Recompose({
   const used = Array.from({ length: cutCount }, (_, i) => flow.cuts[i + 1]);
   const hasAi = (c: FlowCut | undefined) => Boolean(c?.aiStatus === 'ok' && c.aiOut);
   const photosReady = used.every((c) => c?.photo);
-  // AI 그림이 한 컷이라도 있으면 고를 수 있다. 없는 컷은 원본 사진으로 채운다.
+  // AI 그림이 한 컷이라도 있으면 고를 수 있다. AI가 실패한 컷은 빼고 나머지로만 합성한다(예: 3컷).
   const aiMissing = used.filter((c) => !hasAi(c)).length;
-  const aiReady = aiMissing < used.length && used.every((c) => hasAi(c) || c?.photo);
+  const aiReady = aiMissing < used.length;
   const [useAi, setUseAi] = useState<boolean>(Boolean(settings?.artStyle) && aiReady);
   const [result, setResult] = useState<Recomposed | null>(null);
   const [busy, setBusy] = useState(false);
@@ -355,7 +355,8 @@ function Recompose({
     const urls: string[] = [];
     const worker = new PhotoWorkerClient();
     try {
-      for (const c of used) urls.push(await fetchArchiveUrl(...pick(c, useAi && hasAi(c))));
+      const chosen = useAi ? used.filter(hasAi) : used;
+      for (const c of chosen) urls.push(await fetchArchiveUrl(...pick(c, useAi)));
       const s = settings ?? fallbackSettings(cutCount);
       const strip = await composeStrip(
         {
@@ -363,7 +364,7 @@ function Recompose({
           photoUrls: urls,
           frame: s.frame as FrameStyle,
           orientation: s.orientation as StripOrientation,
-          cutCount,
+          cutCount: chosen.length,
           brightness: s.brightness,
           contrast: s.contrast,
           bleed: paper.printerMode === 'physical' ? ((s.bleed as BleedModel | null) ?? null) : null,
@@ -424,7 +425,7 @@ function Recompose({
         <label>
           <input type="radio" checked={useAi} disabled={!aiReady} onChange={() => setUseAi(true)} /> AI 그림으로
           {!aiReady && ' (AI 그림이 한 컷도 없어요)'}
-          {aiReady && aiMissing > 0 && ` (${aiMissing}컷은 원본 사진으로)`}
+          {aiReady && aiMissing > 0 && ` (실패한 ${aiMissing}컷은 빼고 ${used.length - aiMissing}컷으로)`}
         </label>
         <label>
           <input type="radio" checked={!useAi} disabled={!photosReady} onChange={() => setUseAi(false)} /> 원본 사진으로
